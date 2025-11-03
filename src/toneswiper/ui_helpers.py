@@ -182,6 +182,7 @@ class Keys:
 
     TODI_KEYS = HIGH | LOW | LEFT | RIGHT | DOWNSTEP | CHANT | UNCERTAIN
 
+# TODO: Add 'falling preheads' %HL; downstepped delayed peak L*!HL
 
 key_str_to_todi = {
     'LH': 'L*H',
@@ -262,6 +263,9 @@ def load_icon() -> QIcon:
         icon.addPixmap(pixmap)
     return icon
 
+
+
+# TODO: When tabbing, scroll to selected node.
 
 class TabInterceptor(QObject):
     """

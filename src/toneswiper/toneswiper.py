@@ -538,7 +538,7 @@ class TranscriptionPanel(QGraphicsView):
         return int(pix / pix_per_frame)
 
     @measure
-    def add_transcription(self, time_ms, text):
+    def add_transcription(self, time_ms, text):  # TODO: This is relative time!
         self.text_bubble_scene.new_item_relx(time_ms, text)
 
     def __str__(self):
