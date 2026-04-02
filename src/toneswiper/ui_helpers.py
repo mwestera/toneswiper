@@ -182,8 +182,6 @@ class Keys:
 
     TODI_KEYS = HIGH | LOW | LEFT | RIGHT | DOWNSTEP | CHANT | UNCERTAIN
 
-# TODO: Add 'falling preheads' %HL; downstepped delayed peak L*!HL
-
 key_str_to_todi = {
     'LH': 'L*H',
     'HL': 'H*L',
@@ -200,6 +198,7 @@ key_str_to_todi = {
     'H>': 'H%',
     'L>': 'L%',
     '<H': '%H',
+    '<HL': '%HL',  # 'falling pre-head'
     '<L': '%L',
     '>': '%',
     'H': 'H*',
@@ -236,7 +235,10 @@ def key_sequence_to_transcription(key_sequence: list[Qt.Key]):
         raise ValueError(f'Not a valid key sequence: {" ".join(Qt.Key(k).name.removeprefix("Key_") for k in key_sequence)}')
 
     if any(k in Keys.DOWNSTEP for k in key_sequence):
-        transcription = transcription.replace('H*', '!H*')
+        if transcription == 'L*HL':
+            transcription = transcription.replace('H', '!H')
+        else:
+            transcription = transcription.replace('H*', '!H*')
 
     if any(k in Keys.UNCERTAIN for k in key_sequence):
         transcription += '?'
