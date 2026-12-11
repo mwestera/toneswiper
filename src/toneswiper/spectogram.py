@@ -9,7 +9,6 @@ from matplotlib.figure import Figure
 
 import parselmouth
 import soundfile
-import warnings
 
 
 @functools.cache
@@ -62,11 +61,12 @@ def draw_spectrogram(spec, ax, dynamic_range=70):
     vmax = data.max()
     vmin = vmax - dynamic_range
 
+    # Orange tint on top of the gray spectrogram (drawn as an image rather than a pcolormesh: looks the same, faster)
     X, Y = spec.x_grid(), spec.y_grid()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with np.errstate(divide='ignore'):
         sg_db = 10 * np.log10(spec.values)
-    ax.pcolormesh(X, Y, sg_db, vmin=sg_db.max() - dynamic_range, cmap='afmhot', alpha=.5)
+    ax.imshow(sg_db, origin='lower', aspect='auto', cmap='afmhot', alpha=.5, extent=[X[0], X[-1], Y[0], Y[-1]],
+              vmin=sg_db.max() - dynamic_range, zorder=1, interpolation='nearest')
     ax.axis(ymin=spec.ymin, ymax=spec.ymax)
 
     ax.imshow(data, origin='lower', aspect='auto', cmap='gray', extent=[spec.xmin, spec.xmax, 0, spec.ymax], vmin=vmin,
