@@ -64,7 +64,10 @@ def transcribe(symbols: list[str]) -> str:
         raise ValueError(f'Not a valid key sequence: {" ".join(symbols)}') from None
 
     if '!' in symbols:
-        label = label.replace('H', '!H') if label == 'L*HL' else label.replace('H*', '!H*')
+        if label.startswith('L*HL'):  # incl. 'L*HL L%'
+            label = label.replace('L*HL', 'L*!HL', 1)
+        else:
+            label = label.replace('H*', '!H*')
     if '?' in symbols:
         label += '?'
     return label
