@@ -1,12 +1,17 @@
 from PyQt6.QtCore import Qt, QPointF, QTimer
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsTextItem
 from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QColor, QBrush, QPen, QPolygonF
-from .ui_helpers import measure
+import itertools
+
+from . import events
 
 BASELINE_Y = 200
 ROW_HEIGHT = 50
 ARROW_WIDTH = 10
 ARROW_HEIGHT = 3
+
+_bubble_ids = itertools.count()
+
 
 class TextBubble(QGraphicsTextItem):
     """
@@ -27,6 +32,9 @@ class TextBubble(QGraphicsTextItem):
 
         self.item_to_focus_next = item_to_focus_next
         self.relative_x = 0.0
+        self.id = next(_bubble_ids)  # for event logging
+        self.text_before_edit = text  # for logging edits; updated upon focus
+        self.created_by_mouse = False  # i.e., by double-click: logged as added only once it has text
 
         self.setFlags(
             QGraphicsTextItem.GraphicsItemFlag.ItemIsMovable |
@@ -116,16 +124,23 @@ class TextBubble(QGraphicsTextItem):
         super().keyPressEvent(event)
         self.moveToRelativeX(do_snap=False)  # Needed here because editing text changes where the center is.
 
-    @measure
-    def register_shift_left_right(self):  # for logging only
-        pass
+    def event_fields(self) -> dict:
+        """
+        Identifying fields for event logging; position in ms (of the bubble's center).
+        """
+        duration_ms = getattr(self.scene(), 'duration_ms', None)
+        return {'id': self.id, 'label': self.toPlainText(),
+                'position': round(self.relative_x * duration_ms) if duration_ms else None}
 
-    @measure
+    def register_shift_left_right(self):
+        events.log('move_annotation', method='keyboard', **self.event_fields())
+
     def contextMenuEvent(self, event: QContextMenuEvent):
         """
         Right click removes a TextBubble.
         """
         if self.scene():
+            events.log('delete_annotation', method='right_click', **self.event_fields())
             self.scene().removeItem(self)
 
     def mouseMoveEvent(self, event):
@@ -146,11 +161,9 @@ class TextBubble(QGraphicsTextItem):
             self.is_being_dragged = False
             self.register_mouse_move()
 
-    @measure
     def register_mouse_move(self):
-        return self.relative_x
+        events.log('move_annotation', method='mouse', **self.event_fields())
 
-    @measure
     def focusOutEvent(self, event):
         """
         Focus out can be the result of many actions, some of which require deletion or splitting up
@@ -164,6 +177,7 @@ class TextBubble(QGraphicsTextItem):
         self.setTextCursor(cursor)
 
         self.setPlainText(self.toPlainText().strip())
+        self.log_edit()
 
         if not self.toPlainText():
             if self.scene():
@@ -179,17 +193,34 @@ class TextBubble(QGraphicsTextItem):
         if event is not None:
             super().focusOutEvent(event)
 
-    @measure
-    def split_on_spaces(self):
+    def log_edit(self):
+        """
+        Logs the result of editing (if anything changed): adding (if created by double-click), editing or deleting.
+        """
+        text = self.toPlainText()
+        fields = self.event_fields()
+        if self.created_by_mouse:
+            if text:
+                events.log('add_annotation', method='mouse', **fields)
+                self.created_by_mouse = False
+        elif not text:
+            events.log('delete_annotation', method='edit', **{**fields, 'label': self.text_before_edit})
+        elif text != self.text_before_edit:
+            events.log('edit_annotation', before=self.text_before_edit, after=text, **fields)
+        self.text_before_edit = text
+
+    def split_on_spaces(self, log=True) -> list['TextBubble']:
         """
         Splits self on the spaces in the containing text, into several new TextBubble objects,
-        adding them to the containing scene.
+        adding them to the containing scene. Returns the new bubbles.
         """
         parts = [p for p in self.toPlainText().split() if p]
         scene = self.scene()
         x_cursor = self.pos().x()
         y_cursor = self.pos().y()
+        fields = self.event_fields()  # before removal from the scene
         scene.removeItem(self)
+        new_items = []
         for part in parts:
             new_item = TextBubble(part, self.item_to_focus_next)
             scene.addItem(new_item)
@@ -198,6 +229,10 @@ class TextBubble(QGraphicsTextItem):
             new_item.updateRelativeX()
             x_cursor += new_item.boundingRect().width() + self.padding + 2
             self.item_to_focus_next[0] = new_item
+            new_items.append(new_item)
+        if log:
+            events.log('split_annotation', **fields, into=[item.event_fields() for item in new_items])
+        return new_items
 
     def snap(self):
         """
@@ -243,7 +278,6 @@ class TextBubble(QGraphicsTextItem):
         if not self.is_being_dragged:
             QTimer.singleShot(0, self._focus_in_event)  # otherwise it gets deselected again, timing issue?
 
-    @measure
     def _focus_in_event(self):
         """
         Helper function because of above timing issue, selects all text in the TextBubble.
@@ -279,7 +313,7 @@ class TextBubbleScene(QGraphicsScene):
                 return
         super().mousePressEvent(event)
 
-    def new_item(self, pos: QPointF, text: str = "") -> None:
+    def new_item(self, pos: QPointF, text: str = "") -> TextBubble:
         """
         Create a new item at absolute position
         """
@@ -289,14 +323,15 @@ class TextBubbleScene(QGraphicsScene):
         item.setFocus()
         item.updateRelativeX()
         self.item_to_focus_next[0] = item
+        return item
 
-    @measure
     def new_item_from_doubleclick(self, pos: QPointF):
-        self.new_item(pos)
+        self.new_item(pos).created_by_mouse = True
 
-    def new_item_relx(self, rel_x: float, text: str = "") -> None:
+    def new_item_relx(self, rel_x: float, text: str = "") -> list[TextBubble]:
         """
         Create a new item at relative x position (e.g., for programmatic insertion).
+        Returns the new item, or the items it was split into (if text contains spaces).
         """
         item = TextBubble(text, self.item_to_focus_next)
         self.addItem(item)
@@ -304,7 +339,8 @@ class TextBubbleScene(QGraphicsScene):
         item.moveToRelativeX()
         self.item_to_focus_next[0] = item
         if ' ' in item.toPlainText():
-            item.split_on_spaces()
+            return item.split_on_spaces(log=False)
+        return [item]
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """
@@ -320,7 +356,6 @@ class TextBubbleScene(QGraphicsScene):
         else:
             event.ignore()
 
-    @measure
     def handle_tabbing(self, backward: bool = False) -> None:
         """
         Meant to overwrite default tab/shift-tab behavior for setting focus to TextBubble objects,
@@ -343,6 +378,7 @@ class TextBubbleScene(QGraphicsScene):
         )
         if not all_textboxes:
             return
+        events.log('tab', backward=backward)
 
         if already_focused_textbox:
             current_focus_idx = all_textboxes.index(already_focused_textbox)
@@ -364,6 +400,3 @@ class TextBubbleScene(QGraphicsScene):
 
     def list_all_text_bubbles(self):
         return [item for item in self.items() if isinstance(item, TextBubble)]
-
-    def __str__(self):
-        return "TextBubbleScene"
