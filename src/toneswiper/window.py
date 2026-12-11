@@ -2,9 +2,10 @@
 The main window: keyboard controls for playback and ToDI transcription, switching files, loading/saving.
 """
 import os
+import json
 import logging
 
-from PyQt6.QtCore import Qt, QObject, QEvent, QSettings
+from PyQt6.QtCore import Qt, QObject, QEvent, QSettings, QTimer
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 
 from . import io
@@ -63,6 +64,7 @@ class ToneSwiperWindow(QMainWindow):
     """
 
     COYOTE_TIME = 50
+    AUTOSAVE_INTERVAL_MS = 15000
 
     def __init__(self, wavfiles: list[str], save_as_textgrids: str = None, save_as_json: str = None):
         """
@@ -128,6 +130,11 @@ class ToneSwiperWindow(QMainWindow):
         self.transcription_loaded = False
         self.load_sound_by_index(0)
 
+        self.saved_snapshot = json.dumps(self.transcriptions)  # what's on disk, to write only upon changes
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.timeout.connect(self.autosave)
+        self.autosave_timer.start(self.AUTOSAVE_INTERVAL_MS)
+
     def load_sound_by_index(self, idx: int, method: str = 'start') -> None:
         """
         For an index to a sound file, this function stores current annotations in memory, loads and plays
@@ -144,8 +151,7 @@ class ToneSwiperWindow(QMainWindow):
             return
 
         if self.transcription_loaded:  # also crucial in case of next/prev before it gets fully loaded
-            self.store_current_transcription()
-            self.write_to_file()  # autosave, so a crash loses at most the current file's work
+            self.autosave(while_editing=True)
             for item in self.transcription_panel.get_annotations():
                 item.scene().removeItem(item)
         self.transcription_loaded = False
@@ -366,6 +372,7 @@ class ToneSwiperWindow(QMainWindow):
         and all transcriptions in memory are then saved either as a textgrid, or as json.
         """
         self.transcription_panel.timer.stop()
+        self.autosave_timer.stop()
         self.audioplayer.pause()
         self.store_settings()
         self.save()
@@ -378,6 +385,21 @@ class ToneSwiperWindow(QMainWindow):
         """
         self.transcriptions[self.current_file_index] = [(b.relative_x * self.audioplayer.duration_ms, b.toPlainText())
                                                         for b in self.transcription_panel.get_annotations()]
+
+    def autosave(self, while_editing=False):
+        """
+        Stores the current annotations in memory, and writes everything to file if anything changed (and a save
+        target was chosen). Called on a timer, and when switching files; skipped while a bubble is being edited,
+        unless while_editing.
+        """
+        if not self.transcription_loaded:
+            return
+        if not while_editing and any(bubble.hasFocus() for bubble in self.transcription_panel.get_annotations()):
+            return
+        self.store_current_transcription()
+        snapshot = json.dumps(self.transcriptions)
+        if snapshot != self.saved_snapshot and self.write_to_file():
+            self.saved_snapshot = snapshot
 
     def write_to_file(self) -> bool:
         """
