@@ -56,6 +56,7 @@ class AudioPlayer(QObject):
         self.will_end_in_frames = None
 
         self.audiostream = None
+        self.stretcher = None
         self.sample_rate = None
         self.n_channels = 1
         self.audio_data = None
@@ -176,7 +177,8 @@ class AudioPlayer(QObject):
         logger.debug(f'setPosition {frame}')
         with self._lock:
             self.current_pos_consumed = self.current_pos_played = int(min(max(0, frame), self.n_frames))
-            self.stretcher.reset()
+            if self.stretcher is not None:
+                self.stretcher.reset()
             self.last_pos_played = self.current_pos_consumed
             self.time_of_last_pos = self.stream_time_ms()
 
@@ -257,10 +259,12 @@ class AudioPlayer(QObject):
         Stops timers and releases the audio stream; the player is unusable afterwards.
         """
         self.ghost_countdown.stop()
+        self.scrub_timer.stop()
         if self.audiostream:
             self.pause()
             self.audiostream.close()
             self.audiostream = None
+        self.stretcher = None  # release now: alive at interpreter exit, pylibrb (nanobind) warns about 'leaks'
 
     def pause(self):
         if self.audiostream:

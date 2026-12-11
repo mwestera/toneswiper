@@ -13,11 +13,16 @@ class FakeTime:
 
 @pytest.fixture
 def player(qapp, fake_audio_stream, make_audio):
+    players = []
+
     def make(**audio_kwargs):
         p = audio.AudioPlayer()
         p.load_file(make_audio(**audio_kwargs))
+        players.append(p)
         return p
-    return make
+    yield make
+    for p in players:
+        p.close()
 
 
 @pytest.mark.parametrize('channels', [1, 2])
@@ -82,18 +87,25 @@ def test_rate_change_while_playing(player):
 
 
 def test_scrub_lowers_volume_with_fades(player):
-    p = player(seconds=3)
-    p.toggle_play_pause()
-    out = np.zeros((p.CHUNK_SIZE, 1), dtype='float32')
-    peaks = []
+    scrubbing, reference = player(seconds=3), player(seconds=3)  # identical, except for scrubbing
+    for p in (scrubbing, reference):
+        p.toggle_play_pause()
+    n = scrubbing.CHUNK_SIZE
+    out, out_reference = np.zeros((n, 1), dtype='float32'), np.zeros((n, 1), dtype='float32')
+    gains = []
     for block in range(10):
         if block == 4:
-            p.scrub()
+            scrubbing.scrub()
         if block == 7:
-            p.end_scrub()  # normally by timer
-        p.audio_callback(out, p.CHUNK_SIZE, FakeTime, None)
-        peaks.append((np.abs(out[:500]).max(), np.abs(out[-500:]).max()))  # start and end of each block
-    full = max(peaks[2])
-    assert peaks[4][0] > 0.5 * full and peaks[4][1] < 0.3 * full  # fading down
-    assert max(peaks[5]) < 0.3 * full  # low while scrubbing
-    assert peaks[7][0] < 0.3 * full and peaks[7][1] > 0.5 * full  # fading back up
+            scrubbing.end_scrub()  # normally by timer
+        scrubbing.audio_callback(out, n, FakeTime, None)
+        reference.audio_callback(out_reference, n, FakeTime, None)
+        audible = np.abs(out_reference[:, 0]) > 1e-3
+        gains.append(np.interp(np.arange(n), np.flatnonzero(audible), out[audible, 0] / out_reference[audible, 0]))
+
+    low, fade = scrubbing.SCRUB_GAIN, np.linspace(0, 1, n)
+    assert np.allclose(gains[3], 1, atol=1e-3)
+    assert np.allclose(gains[4], 1 - fade * (1 - low), atol=1e-3)  # fading down
+    assert np.allclose(gains[5], low, atol=1e-3)
+    assert np.allclose(gains[7], low + fade * (1 - low), atol=1e-3)  # fading back up
+    assert np.allclose(gains[8], 1, atol=1e-3)
