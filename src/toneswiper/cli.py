@@ -26,6 +26,21 @@ def expand_globs(files: list[str]) -> list[str]:
     return expanded
 
 
+def _disambiguate_optional_values(argv: list[str], argparser: argparse.ArgumentParser) -> list[str]:
+    """
+    For options with an optional value (e.g., --textgrid [tier], --measure [folder]): if what follows is an
+    existing file, it is meant as an audio file, not as the option's value (as in 'toneswiper --textgrid *.wav').
+    """
+    optional_value_actions = {option: action for action in argparser._actions if action.nargs == '?'
+                              for option in action.option_strings}
+    result = []
+    for i, arg in enumerate(argv):
+        if arg in optional_value_actions and i + 1 < len(argv) and os.path.isfile(argv[i + 1]):
+            arg = f'{optional_value_actions[arg].option_strings[-1]}={optional_value_actions[arg].const}'
+        result.append(arg)
+    return result
+
+
 def parse_args() -> argparse.Namespace:
     """
     Defines and applies argparser, does some error handling, and returns the resulting args.
@@ -47,11 +62,12 @@ def parse_args() -> argparse.Namespace:
                             'already exists, will also load from and overwrite it.')
     argparser.add_argument('-v', '--verbose', action='store_true',
                            help='To display a rather unsystematic assortment of logging messages for debugging.')
-    argparser.add_argument('-m', '--measure', action='store_true',
+    argparser.add_argument('-m', '--measure', type=str, nargs='?', const='measurements', metavar='folder', default=None,
                            help='To measure annotation speed, hotkey usage, corrections, playback speed, scrolling; '
-                                'will be logged to a new, timestamped log file in the current working directory for each run.')
+                                'will be logged to a new, timestamped log file in the given folder (default: '
+                                '"measurements" in the current working directory) for each run.')
 
-    args = argparser.parse_args()
+    args = argparser.parse_intermixed_args(_disambiguate_optional_values(sys.argv[1:], argparser))
     if os.name == "nt":
         args.file = expand_globs(args.file)
     for file in args.file:

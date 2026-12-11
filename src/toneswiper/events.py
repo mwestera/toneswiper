@@ -25,7 +25,7 @@ def setup(enabled: bool, arguments: dict, log_dir: str = 'measurements') -> None
     if not enabled:
         return
     path = Path(log_dir)
-    path.mkdir(exist_ok=True)
+    path.mkdir(parents=True, exist_ok=True)
     log_file = path / f'{datetime.now().strftime("%Y%m%d_%H%M%S")}.log'
     handler = logging.FileHandler(log_file)
     handler.setFormatter(logging.Formatter('[%(asctime)s] %(message)s'))

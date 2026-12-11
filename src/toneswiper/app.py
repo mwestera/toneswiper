@@ -23,7 +23,7 @@ def main():
     args = cli.parse_args()
 
     cli.setup_logging(verbose=args.verbose)
-    events.setup(enabled=args.measure, arguments=vars(args))
+    events.setup(enabled=args.measure is not None, arguments=vars(args), log_dir=args.measure)
 
     if not (args.json or args.textgrid):
         logger.warning('Annotations will only be printed here on exit, not saved; use --json or --textgrid, '
