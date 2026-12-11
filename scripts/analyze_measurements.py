@@ -14,6 +14,8 @@ import seaborn
 import matplotlib.pyplot as plt
 from collections import Counter
 
+import measurement_logs
+
 
 pandas.set_option('display.float_format', '{:.2f}'.format)
 
@@ -604,6 +606,8 @@ def read_measurement_file(path):
             row = json.loads(data_str)
             row["time"] = datetime.datetime.strptime(timestamp.lstrip('['), DATETIME_FORMAT)
             rows.append(row)
+        if measurement_logs.is_v2(rows):
+            rows = measurement_logs.v2_to_v1(rows)
         assert rows[0]["action"] == "main", f'{path}'
         assert rows[-1]["action"] == "ToneSwiperWindow.save" or rows[-2]["action"] == "ToneSwiperWindow.save", f'{path}'
         tier = rows[0]["arguments"]["textgrid"]
