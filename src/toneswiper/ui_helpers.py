@@ -2,89 +2,17 @@ from PyQt6.QtCore import Qt, QByteArray, QObject, QEvent
 from PyQt6.QtWidgets import QApplication, QWidget, QVBoxLayout, QLabel, QScrollBar, QStyleOptionSlider, QStyle
 from PyQt6.QtGui import QIcon, QPixmap
 
-import os
-import glob
-import argparse
-import soundfile
 
+import os
 import logging
 import sys
-from datetime import datetime
 from pathlib import Path
-import functools
-import json
+
+from . import todi, events
 import traceback
-import inspect
 import base64
 
 logger = logging.getLogger('toneswiper')
-measurer = logging.getLogger('measurer')
-
-
-def setup_logging(verbose, measure):
-    """
-    Set up `logger` for stdout and `measurer` for a file.
-    """
-
-    logger = logging.getLogger("toneswiper")
-    logger.setLevel(logging.INFO)
-    if verbose:
-        logger.setLevel(logging.DEBUG)
-    stream_handler = logging.StreamHandler(sys.stdout)
-    stream_handler.setFormatter(logging.Formatter('%(name)s: %(message)s'))
-    logger.addHandler(stream_handler)
-    logger.propagate = False
-
-    measurer = logging.getLogger("measurer")
-    measurer.setLevel(logging.CRITICAL + 1)  # silence
-    measurer.propagate = False
-    if not measure:
-        return
-    measurer.setLevel(logging.INFO)
-    log_dir = Path("measurements")
-    log_dir.mkdir(exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_file = log_dir / f"{timestamp}.log"
-    file_handler = logging.FileHandler(log_file)
-    file_handler.setFormatter(logging.Formatter("[%(asctime)s] %(message)s"))
-    measurer.addHandler(file_handler)
-
-
-def measure(func):
-    @functools.wraps(func)
-    def decorated(*args, **kwargs):
-        result = None
-        try:
-            result = func(*args, **kwargs)
-            return result
-        except Exception as e:
-            result = e
-            raise e
-        finally:
-            funcname = func.__name__
-            params = list(inspect.signature(func).parameters.values())
-            if params and params[0].name == "self":
-                realparams = params[1:]
-                realargs = args[1:]
-                classname = str(args[0])
-                funcname = f'{classname}.{funcname}'
-            else:
-                realparams = params
-                realargs = args
-            realparam_names = [str(param).split(': ')[0] for param in realparams]
-            arguments_as_dict = {**dict(zip(realparam_names, realargs)), **kwargs}
-
-            measurer.info(
-                json.dumps(
-                    {
-                        'action': funcname,
-                        'arguments': arguments_as_dict,
-                        'result': result,
-                    }, default=str,
-                )
-            )
-
-    return decorated
 
 
 class HelpOverlay(QWidget):
@@ -100,18 +28,7 @@ class HelpOverlay(QWidget):
              "(or choose a save target via the ⚙ button, top right)."
              "<li>Do <code>toneswiper --help</code> for more detail about command-line options."
              "</ul>"
-
-             "<h2>👂 ToDI commands</h2>"
-             "<ul>"
-             "<li><b>⬅:</b> left boundary (combine with ⬆/⬇ for high/low boundary)."
-             "<li><b>➡:</b> right boundary (combine with ⬆/⬇/neither for high/low/level boundary)."
-             "<li><b>⬆:</b> high tone; renders as H* if first tone in non-boundary sequence."
-             "<li><b>⬇:</b> low tone; renders as L* if first tone in non-boundary sequence."
-             "<li><b>Control:</b> when combined with H*, results in downstep !H*."
-            "<li><b>(Back)slash (/, \\):</b> when combined with H*, makes vocative chant H*!H."
-            "<li><b>Shift:</b> marks the current transcription as uncertain by appending '?'." 
-             "</ul>"
-
+             + todi.HELP_HTML +
              "<h2>📻 Navigation and audio commands</h2>"
              "<ul>"
              "<li>F1: Display this help"
@@ -151,104 +68,15 @@ class HelpOverlay(QWidget):
         label.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(label)
 
-    @measure
     def display_panel(self):
+        events.log('show_help')
         self.show()
         self.activateWindow()
         self.raise_()
 
-    @measure
     def closeEvent(self, event):
+        events.log('close_help')
         super().closeEvent(event)
-
-    def __str__(self):
-        return "HelpOverlay"
-
-class Keys:
-    PAUSE = {Qt.Key.Key_Space}
-    FORWARD = {Qt.Key.Key_Greater, Qt.Key.Key_Period}
-    BACKWARD = {Qt.Key.Key_Less, Qt.Key.Key_Comma}
-    SLOWER = {Qt.Key.Key_Minus, Qt.Key.Key_Underscore}
-    FASTER = {Qt.Key.Key_Plus, Qt.Key.Key_Equal}
-    NEXT = {Qt.Key.Key_PageDown}
-    PREVIOUS = {Qt.Key.Key_PageUp}
-    MOREDELAY = {Qt.Key.Key_BracketLeft}
-    LESSDELAY = {Qt.Key.Key_BracketRight}
-    HOME = {Qt.Key.Key_Home}
-    END = {Qt.Key.Key_End}
-
-    HIGH = {Qt.Key.Key_Up}
-    LOW = {Qt.Key.Key_Down}
-    LEFT = {Qt.Key.Key_Left}
-    RIGHT = {Qt.Key.Key_Right}
-    DOWNSTEP = {Qt.Key.Key_Control}
-    CHANT = {Qt.Key.Key_Backslash, Qt.Key.Key_Slash}
-    UNCERTAIN = {Qt.Key.Key_Shift}
-
-    TODI_KEYS = HIGH | LOW | LEFT | RIGHT | DOWNSTEP | CHANT | UNCERTAIN
-
-key_str_to_todi = {
-    'LH': 'L*H',
-    'HL': 'H*L',
-    'HL>': 'H*L L%',
-    'LH>': 'L*H H%',
-    'LHL': 'L*HL',  # 'delayed' H*L
-    'HLL': 'L*HL',  # ditto, but sloppily pressed
-    'HLH': 'H*LH',  # fall-rise accent, only pre-nuclear
-    'LHH': 'H*LH',  # ditto, but sloppily pressed
-    'LHL>': 'L*HL L%',
-    'HLL>': 'L*HL L%',
-    'HLH>': 'H*LH H%',
-    'LHH>': 'H*LH H%',
-    'H>': 'H%',
-    'L>': 'L%',
-    '<H': '%H',
-    '<HL': '%HL',  # 'falling pre-head'
-    '<L': '%L',
-    '>': '%',
-    'H': 'H*',
-    'L': 'L*',
-    'H\\': 'H*!H',  # vocative chaaaahaaant
-}
-
-
-@measure
-def key_sequence_to_transcription(key_sequence: list[Qt.Key]):
-    """
-    Turns a list of PyQt keys first into a standardized 'proto-transcription', which is then via a dictionary
-    mapped into a real ToDI transcription.
-    Can raise a ValueError (caught higher up) if the key sequence does not define a ToDi sequence.
-    """
-    proto_transcription = ''
-    for key in key_sequence:
-        if key in Keys.HIGH:
-            proto_transcription += 'H'
-        elif key in Keys.LOW:
-            proto_transcription += 'L'
-
-    if any(k in Keys.CHANT for k in key_sequence):
-        proto_transcription += '\\'
-
-    if any(k in Keys.RIGHT for k in key_sequence):
-        proto_transcription += '>'
-    if any(k in Keys.LEFT for k in key_sequence):
-        proto_transcription = '<' + proto_transcription
-
-    try:
-        transcription = key_str_to_todi[proto_transcription]
-    except KeyError as e:
-        raise ValueError(f'Not a valid key sequence: {" ".join(Qt.Key(k).name.removeprefix("Key_") for k in key_sequence)}')
-
-    if any(k in Keys.DOWNSTEP for k in key_sequence):
-        if transcription == 'L*HL':
-            transcription = transcription.replace('H', '!H')
-        else:
-            transcription = transcription.replace('H*', '!H*')
-
-    if any(k in Keys.UNCERTAIN for k in key_sequence):
-        transcription += '?'
-
-    return transcription
 
 
 ICONS_BASE64 = {
@@ -347,67 +175,6 @@ def custom_message_handler(msg_type, context, message):
     if "Using Qt multimedia" in message:
         return
     print(message)
-
-
-def expand_globs(files: list[str]) -> list[str]:
-    """
-    To enable bash-like globbing (e.g., *.wav) in Windows cmd/powershell.
-    """
-    expanded = []
-    for f in files:
-        matches = glob.glob(f)
-        if matches:
-            expanded.extend(matches)
-        else:
-            expanded.append(f)
-    return expanded
-
-
-def parse_args() -> argparse.Namespace:
-    """
-    Defines and applies argparser, does some error handling, and returns the resulting args.
-    """
-    argparser = argparse.ArgumentParser(
-        description='ToneSwiper is a keyboard-centered app for efficiently transcribing Dutch intonation '
-                    'according to the ToDI framework.',
-        epilog='For example, navigate to a folder with .wav files, and run: '
-               'toneswiper *.wav --textgrid. Happy annotating!')
-    argparser.add_argument('file', nargs='+', type=str, metavar='<audio file>', help='One or more audio files (.wav, .flac, .mp3, .ogg, ...)')
-    group = argparser.add_mutually_exclusive_group()
-    group.add_argument('-t', '--textgrid', type=str, nargs='?', const='ToDI', metavar='tier name', default=None,
-                       help='Save annotations to .TextGrid files corresponding in name to the original '
-                            'audio files, to a tier with the specified name (default: "ToDI"). '
-                            'If such .TextGrid files already exist, will load annotations from the given tier '
-                            '(if it exists) and overwrite them.')
-    group.add_argument('-j', '--json', type=str, metavar='<JSON file>',
-                       help='Save annotations to the specified JSON file; if file '
-                            'already exists, will also load from and overwrite it.')
-    argparser.add_argument('-v', '--verbose', action='store_true',
-                           help='To display a rather unsystematic assortment of logging messages for debugging.')
-    argparser.add_argument('-m', '--measure', action='store_true',
-                           help='To measure annotation speed, hotkey usage, corrections, playback speed, scrolling; '
-                                'will be logged to a new, timestamped log file in the current working directory for each run.')
-
-    args = argparser.parse_args()
-    if os.name == "nt":
-        args.file = expand_globs(args.file)
-    for file in args.file:
-        if not os.path.exists(file):
-            logger.error(f'error: {file} not found.')
-            exit(1)
-        try:
-            soundfile.info(file)
-        except RuntimeError as e:  # soundfile.LibsndfileError
-            argparser.print_usage(sys.stderr)
-            logger.error(f'error: cannot read {file} as audio ({e}); supported formats include .wav, .flac, .mp3, .ogg.')
-            exit(1)
-    stems = [os.path.splitext(file)[0] for file in args.file]
-    if args.textgrid and len(set(stems)) < len(stems):
-        logger.error('error: with --textgrid, audio files must have distinct names (e.g., not both a.wav and a.mp3), '
-                     'because each is saved to a .TextGrid with the same name.')
-        exit(1)
-
-    return args
 
 
 class InterceptingScrollBar(QScrollBar):
