@@ -3,9 +3,10 @@ import os
 import logging
 import json
 import threading
+import signal
 
-from PyQt6.QtCore import Qt, QTimer, QObject, QEvent, qInstallMessageHandler, QPointF
-from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QGraphicsView, QGraphicsLineItem, QMessageBox, QHBoxLayout
+from PyQt6.QtCore import Qt, QTimer, QObject, QEvent, qInstallMessageHandler, QPointF, QSettings
+from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QGraphicsView, QGraphicsLineItem, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 from PyQt6.QtGui import QShortcut, QKeySequence, QPainter, QKeyEvent, QPen, QColor, QCursor
 
 from .textbubbles import TextBubbleScene, TextBubble
@@ -15,22 +16,23 @@ from .ui_helpers import Keys, measure
 
 from . import spectogram
 
+import numpy
 import soundfile
-import sounddevice
+try:
+    import sounddevice
+except OSError as e:
+    # At import, sounddevice only raises OSError when finding/loading the PortAudio library fails. On macOS and
+    # Windows it bundles that library; on Linux it must be installed separately (pip cannot do that).
+    if not sys.platform.startswith('linux'):
+        raise
+    sys.exit(f'Error: {e}\nToneSwiper needs the PortAudio audio library. On Debian/Ubuntu, install it with:\n'
+             f'    sudo apt install libportaudio2')
 import pylibrb
 
 logger = logging.getLogger('toneswiper')
 measurer = logging.getLogger('measurer')
 
 # TODO: Currently abusing return values for measurer logs... Better with getters?
-
-
-def audio_duration_ms(path: str) -> int:
-    """
-    Duration of an audio file in ms, computed the same way as AudioPlayer.duration_ms.
-    """
-    info = soundfile.info(path)
-    return int(info.frames / (info.samplerate / 1000))
 
 
 class AudioPlayer(QObject):
@@ -72,7 +74,6 @@ class AudioPlayer(QObject):
         self.will_end_in_frames = None
 
         self.audiostream = None
-        self.audio_in = None
         self.sample_rate = None
         self.n_channels = 1
         self.audio_data = None
@@ -102,19 +103,19 @@ class AudioPlayer(QObject):
             self.audiostream.stop()
             self.audiostream.close()
 
-        self.audio_data, self.sample_rate = soundfile.read(path)
+        self.audio_data, self.sample_rate = soundfile.read(path, dtype='float32', always_2d=True)  # (frames, channels)
         self.n_frames = len(self.audio_data)
         self.sample_rate_ms = self.sample_rate / 1000
         self.duration_ms = int((self.n_frames / self.sample_rate_ms))
-        self.n_channels = self.audio_data.shape[1] if len(self.audio_data.shape) > 1 else 1
+        self.n_channels = self.audio_data.shape[1]
 
         self.stretcher = pylibrb.RubberBandStretcher(
             sample_rate=self.sample_rate,
             channels=self.n_channels,
             options=pylibrb.Option.PROCESS_REALTIME | pylibrb.Option.ENGINE_FINER,
         )
-        self.stretcher.time_ratio = self.PLAYBACK_RATE
-        self.audio_in = pylibrb.create_audio_array(channels_num=self.n_channels, samples_num=self.CHUNK_SIZE)
+        self.stretcher.time_ratio = 1 / self.PLAYBACK_RATE
+        self.stretcher.set_max_process_size(self.CHUNK_SIZE)
 
         self.will_end_in_frames = None
         self.decreasing_ghost_delay = False
@@ -141,15 +142,19 @@ class AudioPlayer(QObject):
                 return
             self.stretcher.time_ratio = 1/self.PLAYBACK_RATE
 
-            chunk = self.audio_data[self.current_pos_consumed: self.current_pos_consumed + n_frames]
-            # TODO By always taking n_frames, this sometimes overflows stretcher's buffer,
-            #   but self.stretcher.get_samples_required() is consistently too low to rely on...
+            # Feed the stretcher only as much input as it needs to produce n_frames of output; feeding a fixed
+            # amount per callback makes its output buffer grow without bound when slowed down.
+            n_input_frames = 0
+            while self.stretcher.available() < n_frames:
+                n_required = min(max(self.stretcher.get_samples_required(), 1), self.CHUNK_SIZE)
+                start = self.current_pos_consumed + n_input_frames
+                chunk = self.audio_data[start:start + n_required]
+                if len(chunk) < n_required:  # past the end: pad with silence to flush the stretcher
+                    chunk = numpy.concatenate([chunk, numpy.zeros((n_required - len(chunk), self.n_channels), dtype=chunk.dtype)])
+                self.stretcher.process(numpy.ascontiguousarray(chunk.T))
+                n_input_frames += n_required
+            n_input_frames = min(n_input_frames, self.n_frames - self.current_pos_consumed)
 
-            n_input_frames = len(chunk)
-            self.audio_in[:, :len(chunk)] = chunk.T  # (frames, channels) -> (channels, frames)
-            self.audio_in[:, len(chunk):] = 0
-
-            self.stretcher.process(self.audio_in, final=False)
             audio_stretched = self.stretcher.retrieve(n_frames).transpose()
 
             n_output_frames = min(len(audio_stretched), len(outdata))
@@ -354,6 +359,32 @@ class AudioPlayer(QObject):
         if was_playing:
             self.toggle_play_pause()
         return self.PLAYBACK_RATE
+
+    SETTINGS = ('PLAYBACK_RATE', 'GHOST_DELAY_FRAMES', 'SEEK_STEP_FRAMES')  # user-adjustable, remembered
+
+    def get_settings(self) -> dict:
+        return {name: getattr(self, name) for name in self.SETTINGS}
+
+    def apply_settings(self, settings: dict) -> None:
+        """
+        Sets user-adjustable settings (see SETTINGS); names missing from `settings` revert to their defaults.
+        """
+        was_playing = self.is_playing
+        if self.audiostream:
+            self.pause()
+        for name in self.SETTINGS:
+            if name in settings:
+                setattr(self, name, settings[name])
+            elif name in self.__dict__:
+                delattr(self, name)  # falls back to the class default
+        self.PLAYBACK_RATE = round(min(max(self.PLAYBACK_RATE, self.MIN_PLAYBACK_RATE), self.MAX_PLAYBACK_RATE), 1)
+        self.GHOST_DELAY_FRAMES, self.SEEK_STEP_FRAMES = int(self.GHOST_DELAY_FRAMES), int(self.SEEK_STEP_FRAMES)
+        if not self.decreasing_ghost_delay:
+            self.actual_ghost_delay = self.GHOST_DELAY_FRAMES
+        if self.audiostream:
+            self.stretcher.reset()
+            if was_playing:
+                self.toggle_play_pause()
 
     def __str__(self):
         return "AudioPlayer"
@@ -583,13 +614,13 @@ class ToneSwiperWindow(QMainWindow):
 
     def __init__(self, wavfiles: list[str], save_as_textgrids: str = None, save_as_json: str = None):
         """
-        Takes a list of .wav files to be annotated, and optionally where to load/save annotations from
+        Takes a list of audio files to be annotated, and optionally where to load/save annotations from
         (textgrids or json). Sets up window layout, loads the first sound file, and sets up some
         bookkeeping for registering key sequences.
         """
         super().__init__()
         self.wavfiles = wavfiles
-        self.durations_ms = {path: audio_duration_ms(path) for path in wavfiles}  # for writing textgrids
+        self.durations_ms = {path: io.audio_duration_ms(path) for path in wavfiles}  # for writing textgrids
         self.save_as_textgrid_tier = save_as_textgrids
         self.save_as_json = save_as_json
 
@@ -633,7 +664,11 @@ class ToneSwiperWindow(QMainWindow):
         top_layout.addStretch(1)
         top_layout.addWidget(self.playback_rate_label)
 
+        top_layout.addWidget(self.make_options_button())
+
         self.audioplayer = AudioPlayer()
+        self.settings = QSettings('toneswiper', 'toneswiper')
+        self.load_settings()
         self.transcription_panel = TranscriptionPanel(self.audioplayer)
         layout.addWidget(self.transcription_panel)
 
@@ -669,10 +704,7 @@ class ToneSwiperWindow(QMainWindow):
         self.current_file_index = idx
         current_wav_path = self.wavfiles[idx]
 
-        filename_label_str = f"📁 {current_wav_path} ({self.current_file_index + 1}/{n_files})"
-        if self.save_as_textgrid_tier:
-            filename_label_str += f', tier \'{self.save_as_textgrid_tier}\''
-        self.filename_label.setText(filename_label_str)
+        self.update_filename_label()
 
         self.audioplayer.pause()
         self.audioplayer.load_file(current_wav_path)
@@ -683,6 +715,81 @@ class ToneSwiperWindow(QMainWindow):
         self.transcription_loaded = True
 
         return {"path": current_wav_path, "duration": duration, "framerate": self.audioplayer.sample_rate}
+
+    def update_filename_label(self):
+        label = f"📁 {self.wavfiles[self.current_file_index]} ({self.current_file_index + 1}/{len(self.wavfiles)})"
+        if self.save_as_textgrid_tier:
+            label += f', tier \'{self.save_as_textgrid_tier}\''
+        elif not self.save_as_json:
+            label += ' (not saving!)'
+        self.filename_label.setText(label)
+
+    def update_playback_rate_label(self):
+        self.playback_rate_label.setText(f'⏱ {self.audioplayer.PLAYBACK_RATE:.1f} ×')
+
+    def make_options_button(self) -> QToolButton:
+        """
+        A ⚙ button with a menu for choosing where to save, and resetting settings.
+        """
+        button = QToolButton(self)
+        button.setText('⚙')
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # keep keyboard input (e.g., space) for the main window
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        menu.addAction('Save to JSON file…', self.choose_json_target)
+        menu.addAction('Save to TextGrid files…', self.choose_textgrid_target)
+        menu.addSeparator()
+        menu.addAction('Reset playback speed, delay and seek step', self.reset_settings)
+        button.setMenu(menu)
+        return button
+
+    @measure
+    def choose_json_target(self):
+        path, _ = QFileDialog.getSaveFileName(self, 'Save annotations to JSON file', 'annotations.json', 'JSON (*.json)')
+        if not path:
+            return None
+        self.save_as_json, self.save_as_textgrid_tier = path, None
+        self.store_current_transcription()
+        self.write_to_file()
+        self.update_filename_label()
+        return path
+
+    @measure
+    def choose_textgrid_target(self):
+        tier, ok = QInputDialog.getText(self, 'Save annotations to TextGrid files',
+                                        'Tier name (one .TextGrid file per audio file):', text='ToDI')
+        tier = tier.strip()
+        if not ok or not tier:
+            return None
+        existing = [path for path in self.wavfiles if io.textgrid_has_tier(io.textgrid_path_for(path), tier)]
+        if existing:  # these annotations were not loaded at startup, so saving would overwrite them
+            QMessageBox.warning(self, 'Tier already exists',
+                                f'{len(existing)} TextGrid file(s) already have a tier \'{tier}\', e.g., '
+                                f'{io.textgrid_path_for(existing[0])}.\n\nChoose another tier name, or restart with '
+                                f'--textgrid {tier} to load and edit those annotations.')
+            return None
+        self.save_as_textgrid_tier, self.save_as_json = tier, None
+        self.store_current_transcription()
+        self.write_to_file()
+        self.update_filename_label()
+        return tier
+
+    def load_settings(self):
+        stored = {name: self.settings.value(name, type=float) for name in AudioPlayer.SETTINGS if self.settings.contains(name)}
+        self.audioplayer.apply_settings(stored)
+        self.update_playback_rate_label()
+
+    def store_settings(self):
+        for name, value in self.audioplayer.get_settings().items():
+            self.settings.setValue(name, value)
+        self.settings.sync()
+
+    @measure
+    def reset_settings(self):
+        self.audioplayer.apply_settings({})
+        self.update_playback_rate_label()
+        self.store_settings()
+        return self.audioplayer.get_settings()
 
     def keyPressEvent(self, event):
         """
@@ -716,10 +823,10 @@ class ToneSwiperWindow(QMainWindow):
                 self.audioplayer.decrease_ghost_delay()
         elif key in Keys.SLOWER:
             self.audioplayer.decrease_playback_rate()
-            self.playback_rate_label.setText(f'⏱ {self.audioplayer.PLAYBACK_RATE:.1f} ×')
+            self.update_playback_rate_label()
         elif key in Keys.FASTER:
             self.audioplayer.increase_playback_rate()
-            self.playback_rate_label.setText(f'⏱ {self.audioplayer.PLAYBACK_RATE:.1f} ×')
+            self.update_playback_rate_label()
         elif key in Keys.NEXT or (key == Qt.Key.Key_Right and event.modifiers() & Qt.KeyboardModifier.AltModifier):
             self.next()
         elif key in Keys.PREVIOUS or (key == Qt.Key.Key_Left and event.modifiers() & Qt.KeyboardModifier.AltModifier):
@@ -802,6 +909,7 @@ class ToneSwiperWindow(QMainWindow):
         and all transcriptions in memory are then saved either as a textgrid, or as json.
         """
         self.audioplayer.pause()
+        self.store_settings()
         self.save()
         event.accept()
 
@@ -860,8 +968,15 @@ def main():
 
     measurer.info(json.dumps({"action": "main", "arguments": args.__dict__, "result": None}))
 
+    if not (args.json or args.textgrid):
+        logger.warning('Annotations will only be printed here on exit, not saved; use --json or --textgrid, '
+                       'or choose a save target via the ⚙ button in the app.')
+
     app = QApplication(sys.argv)
     app.setStyle('fusion')
+    app.setDesktopFileName(ui_helpers.DESKTOP_FILE_NAME)  # lets Linux desktops find the icon
+    if sys.platform.startswith('linux'):
+        ui_helpers.install_desktop_entry()
     icon = ui_helpers.load_icon()
 
     qInstallMessageHandler(ui_helpers.custom_message_handler)
@@ -880,6 +995,13 @@ def main():
     QShortcut(QKeySequence("F1"), window, activated=help_box.display_panel)
     screen_geom = QApplication.primaryScreen().availableGeometry()
     help_box.move(screen_geom.right() - help_box.width(), screen_geom.top())
+
+    # Ctrl+C in the terminal: close the window properly (which saves). The timer lets Python handle the
+    # signal at all, since Qt's event loop otherwise blocks it.
+    signal.signal(signal.SIGINT, lambda *_: window.close())
+    signal_timer = QTimer()
+    signal_timer.timeout.connect(lambda: None)
+    signal_timer.start(200)
 
     window.resize(1200, 600)
     window.show()
