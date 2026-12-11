@@ -2,6 +2,7 @@ import sys
 import os
 import logging
 import json
+import threading
 
 from PyQt6.QtCore import Qt, QTimer, QObject, QEvent, qInstallMessageHandler, QPointF
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QGraphicsView, QGraphicsLineItem, QMessageBox, QHBoxLayout
@@ -17,12 +18,19 @@ from . import spectogram
 import soundfile
 import sounddevice
 import pylibrb
-from collections import defaultdict
 
 logger = logging.getLogger('toneswiper')
 measurer = logging.getLogger('measurer')
 
 # TODO: Currently abusing return values for measurer logs... Better with getters?
+
+
+def audio_duration_ms(path: str) -> int:
+    """
+    Duration of an audio file in ms, computed the same way as AudioPlayer.duration_ms.
+    """
+    info = soundfile.info(path)
+    return int(info.frames / (info.samplerate / 1000))
 
 
 class AudioPlayer(QObject):
@@ -72,6 +80,9 @@ class AudioPlayer(QObject):
         self.duration_ms = None
         self.n_frames = None
         self.sample_rate_ms = None
+
+        # The audio callback runs on PortAudio's thread; guards position/stretcher state shared with the Qt thread.
+        self._lock = threading.Lock()
 
         # Also store a 'ghost' of the playback position, with some delay
         self.actual_ghost_delay = self.GHOST_DELAY_FRAMES
@@ -124,40 +135,41 @@ class AudioPlayer(QObject):
         """
         As called by a sounddevice.OutputStream().
         """
-        if self.current_pos_played >= len(self.audio_data):
-            outdata.fill(0)
-            return
-        self.stretcher.time_ratio = 1/self.PLAYBACK_RATE
+        with self._lock:
+            if self.current_pos_played >= len(self.audio_data):
+                outdata.fill(0)
+                return
+            self.stretcher.time_ratio = 1/self.PLAYBACK_RATE
 
-        chunk = self.audio_data[self.current_pos_consumed: self.current_pos_consumed + n_frames]
-        # TODO By always taking n_frames, this sometimes overflows stretcher's buffer,
-        #   but self.stretcher.get_samples_required() is consistently too low to rely on...
+            chunk = self.audio_data[self.current_pos_consumed: self.current_pos_consumed + n_frames]
+            # TODO By always taking n_frames, this sometimes overflows stretcher's buffer,
+            #   but self.stretcher.get_samples_required() is consistently too low to rely on...
 
-        n_input_frames = len(chunk)
-        self.audio_in[:, :len(chunk)] = chunk
-        self.audio_in[:, len(chunk):] = 0
+            n_input_frames = len(chunk)
+            self.audio_in[:, :len(chunk)] = chunk.T  # (frames, channels) -> (channels, frames)
+            self.audio_in[:, len(chunk):] = 0
 
-        self.stretcher.process(self.audio_in, final=False)
-        audio_stretched = self.stretcher.retrieve(n_frames).transpose()
+            self.stretcher.process(self.audio_in, final=False)
+            audio_stretched = self.stretcher.retrieve(n_frames).transpose()
 
-        n_output_frames = min(len(audio_stretched), len(outdata))
-        outdata[:n_output_frames, :] = audio_stretched[:n_output_frames, :]
-        if n_output_frames < len(outdata):
-            outdata[n_output_frames:, :] = 0
+            n_output_frames = min(len(audio_stretched), len(outdata))
+            outdata[:n_output_frames, :] = audio_stretched[:n_output_frames, :]
+            if n_output_frames < len(outdata):
+                outdata[n_output_frames:, :] = 0
 
-        self.last_pos_played = self.current_pos_played
-        self.time_of_last_pos = time.outputBufferDacTime * 1000
-        self.current_pos_consumed += n_input_frames
-        self.current_pos_played += n_output_frames * (self.PLAYBACK_RATE if self.PLAYBACK_RATE < 1.0 else 1.0)  # n_output_frames only goes BELOW, never ABOVE chunk size
+            self.last_pos_played = self.current_pos_played
+            self.time_of_last_pos = time.outputBufferDacTime * 1000
+            self.current_pos_consumed += n_input_frames
+            self.current_pos_played += n_output_frames * (self.PLAYBACK_RATE if self.PLAYBACK_RATE < 1.0 else 1.0)  # n_output_frames only goes BELOW, never ABOVE chunk size
 
-        latency_ms = (time.outputBufferDacTime * 1000 - self.audiostream.time * 1000)
+            latency_ms = (time.outputBufferDacTime * 1000 - self.audiostream.time * 1000)
 
-        logger.debug(f'Playback: {self.current_pos_consumed=:.0f}, {self.current_pos_played=:.0f} ({latency_ms=}; total {self.n_frames=})')
+            logger.debug(f'Playback: {self.current_pos_consumed=:.0f}, {self.current_pos_played=:.0f} ({latency_ms=}; total {self.n_frames=})')
 
-        # project when the end of audio will be (for ghost line position):
-        if self.current_pos_played >= self.n_frames and not self.last_pos_played >= self.n_frames:
-            self.will_end_in_frames = int(self.n_frames - self.last_pos_played + self.ms_to_frame(latency_ms))
-            logger.debug(f'Projecting audio end: {self.will_end_in_frames=}')
+            # project when the end of audio will be (for ghost line position):
+            if self.current_pos_played >= self.n_frames and not self.last_pos_played >= self.n_frames:
+                self.will_end_in_frames = int(self.n_frames - self.last_pos_played + self.ms_to_frame(latency_ms))
+                logger.debug(f'Projecting audio end: {self.will_end_in_frames=}')
 
     def set_position(self, frame):
         """
@@ -165,10 +177,11 @@ class AudioPlayer(QObject):
         that position estimation and audio stretching keep working.
         """
         logger.debug(f'setPosition {frame}')
-        self.current_pos_consumed = self.current_pos_played = int(min(max(0, frame), self.n_frames))
-        self.stretcher.reset()
-        self.last_pos_played = self.current_pos_consumed
-        self.time_of_last_pos = self.audiostream.time * 1000
+        with self._lock:
+            self.current_pos_consumed = self.current_pos_played = int(min(max(0, frame), self.n_frames))
+            self.stretcher.reset()
+            self.last_pos_played = self.current_pos_consumed
+            self.time_of_last_pos = self.audiostream.time * 1000
 
     def estimate_current_position(self) -> int:
         """
@@ -576,7 +589,7 @@ class ToneSwiperWindow(QMainWindow):
         """
         super().__init__()
         self.wavfiles = wavfiles
-        self.stored_durations = defaultdict(int)  # only for writing textgrids in the end
+        self.durations_ms = {path: audio_duration_ms(path) for path in wavfiles}  # for writing textgrids
         self.save_as_textgrid_tier = save_as_textgrids
         self.save_as_json = save_as_json
 
@@ -647,7 +660,8 @@ class ToneSwiperWindow(QMainWindow):
             return
 
         if self.transcription_loaded:  # also crucial in case of next/prev before it gets fully loaded
-            self.transcriptions[self.current_file_index] = [(b.relative_x * self.audioplayer.duration_ms, b.toPlainText()) for b in self.transcription_panel.get_annotations()]
+            self.store_current_transcription()
+            self.write_to_file()  # autosave, so a crash loses at most the current file's work
             for item in self.transcription_panel.get_annotations():
                 item.scene().removeItem(item)
         self.transcription_loaded = False
@@ -662,7 +676,7 @@ class ToneSwiperWindow(QMainWindow):
 
         self.audioplayer.pause()
         self.audioplayer.load_file(current_wav_path)
-        self.stored_durations[current_wav_path] = duration = self.audioplayer.duration_ms
+        duration = self.audioplayer.duration_ms
 
         self.transcription_panel.load_visualisation_for_audio(current_wav_path, duration=duration)
         self.transcription_panel.add_annotations(self.transcriptions[self.current_file_index])
@@ -755,7 +769,7 @@ class ToneSwiperWindow(QMainWindow):
         if self.currently_pressed_keys_tracker.pressed_keys:  # Sequence not yet completed
             return
 
-        if self.current_key_sequence and self.current_key_sequence_time:
+        if self.current_key_sequence and self.current_key_sequence_time is not None:
             try:
                 transcription = ui_helpers.key_sequence_to_transcription(self.current_key_sequence)
             except ValueError as e:
@@ -791,20 +805,41 @@ class ToneSwiperWindow(QMainWindow):
         self.save()
         event.accept()
 
-    @measure
-    def save(self):
+    def store_current_transcription(self):
+        """
+        Copies the text bubbles of the current file into self.transcriptions (in memory).
+        """
         self.transcriptions[self.current_file_index] = [(b.relative_x * self.audioplayer.duration_ms, b.toPlainText())
                                                         for b in self.transcription_panel.get_annotations()]
-        for_json = {str(file): transcription for file, transcription in zip(self.wavfiles, self.transcriptions)}
 
+    def write_to_file(self) -> bool:
+        """
+        Writes all transcriptions in memory to textgrids or the json file, if either was requested.
+        Returns whether anything was written.
+        """
         if self.save_as_textgrid_tier:
             io.write_to_textgrids(self.transcriptions,
                                   self.wavfiles,
-                                  self.stored_durations,
+                                  self.durations_ms,
                                   self.save_as_textgrid_tier)
+        elif self.save_as_json:
+            io.write_to_json(self.transcriptions_as_dict(), to_file=self.save_as_json)
         else:
-            io.write_to_json(for_json, to_file=self.save_as_json)
-        return for_json
+            return False
+        return True
+
+    def transcriptions_as_dict(self) -> dict:
+        return {str(file): transcription for file, transcription in zip(self.wavfiles, self.transcriptions)}
+
+    @measure
+    def save(self):
+        """
+        Final save upon closing; without a target file, prints json to stdout.
+        """
+        self.store_current_transcription()
+        if not self.write_to_file():
+            io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+        return self.transcriptions_as_dict()
 
     @measure
     def register_go_to_last_annotation(self, last_annotated_frame):
