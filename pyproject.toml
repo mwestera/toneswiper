@@ -14,11 +14,12 @@ authors = [
     {name = "mwestera", email = "m.westera@hum.leidenuniv.nl" }
 ]
 requires-python = ">=3.10"
-dependencies = ["pyqt6", "tgt", "praat-parselmouth", "numpy", "matplotlib", "soundfile", "sounddevice", "pylibrb"]
+dependencies = ["pyqt6", "tgt", "praat-parselmouth", "numpy", "matplotlib", "soundfile>=0.12", "sounddevice", "pylibrb"]
 license-files = ["LICENSE"]
 
 [project.scripts]
 toneswiper = "toneswiper:main"
+toneswiper-json2textgrid = "toneswiper.io:json_to_textgrids_main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
