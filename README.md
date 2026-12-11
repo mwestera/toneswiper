@@ -64,10 +64,17 @@ To convert annotations in JSON to TextGrid files afterwards:
 toneswiper-json2textgrid annotations.json --tier ToDI
 ```
 
-To measure annotation speed, hotkey usage etc., include `--measure` option. This will create a `measurements` folder containing a time-stamped `.log` file. 
+To measure annotation speed, hotkey usage etc., include `--measure` option. This will create a `measurements` folder (or another, with `--measure some/folder`) containing a time-stamped `.log` file (format described in `src/toneswiper/events.py`). 
 
 For more info, do:
 
 ```bash
 toneswiper --help
+```
+
+## Development
+
+```bash
+pip install -e .[test]
+pytest
 ```
