@@ -9,6 +9,7 @@ from toneswiper import todi
     ('<H', '%H'), ('<L', '%L'), ('<HL', '%HL'),
     ('LHL', 'L*HL'), ('HLL', 'L*HL'), ('HLH', 'H*LH'), ('LHH', 'H*LH'),
     ('H\\', 'H*!H'),
+    ('HLH>', 'H*L H%'), ('LHH>', 'H*L H%'),
     ('>H', 'H%'),  # order of boundary and tone keys doesn't matter
 ])
 def test_labels(symbols, label):
@@ -16,7 +17,7 @@ def test_labels(symbols, label):
 
 
 @pytest.mark.parametrize('symbols, label', [
-    ('!H', '!H*'), ('H!', '!H*'), ('!HL', '!H*L'), ('!LHL', 'L*!HL'), ('!LHL>', 'L*!HL L%'), ('!HLH>', '!H*LH H%'),
+    ('!H', '!H*'), ('H!', '!H*'), ('!HL', '!H*L'), ('!LHL', 'L*!HL'), ('!LHL>', 'L*!HL L%'), ('!HLH>', '!H*L H%'),
     ('!L', 'L*'),
     ('?H', 'H*?'), ('!?HL', '!H*L?'),
 ])
