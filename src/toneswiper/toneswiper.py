@@ -186,15 +186,24 @@ class AudioPlayer(QObject):
             self.current_pos_consumed = self.current_pos_played = int(min(max(0, frame), self.n_frames))
             self.stretcher.reset()
             self.last_pos_played = self.current_pos_consumed
-            self.time_of_last_pos = self.audiostream.time * 1000
+            self.time_of_last_pos = self.stream_time_ms()
+
+    def stream_time_ms(self) -> float | None:
+        """
+        Current time of the audio stream, or None if the stream is closed or unavailable.
+        """
+        try:
+            return self.audiostream.time * 1000 if self.audiostream else None
+        except sounddevice.PortAudioError:
+            return None
 
     def estimate_current_position(self) -> int:
         """
         Estimates current position from last position and time_of_last_position.
         (Because at least some audio back-ends update position only once every 50-100ms.)
         """
-        if self.is_playing and self.time_of_last_pos is not None:
-            delta = self.audiostream.time * 1000 - self.time_of_last_pos
+        if self.is_playing and self.time_of_last_pos is not None and (now := self.stream_time_ms()) is not None:
+            delta = now - self.time_of_last_pos
         else:
             delta = 0
         estimated_position = self.last_pos_played + self.ms_to_frame(delta)
@@ -243,6 +252,16 @@ class AudioPlayer(QObject):
                     logger.debug(f'Ghost caught up!')
                     self.decreasing_ghost_delay = False
                     self.pause()
+
+    def close(self):
+        """
+        Stops timers and releases the audio stream; the player is unusable afterwards.
+        """
+        self.ghost_countdown.stop()
+        if self.audiostream:
+            self.pause()
+            self.audiostream.close()
+            self.audiostream = None
 
     def pause(self):
         if self.audiostream:
@@ -908,9 +927,11 @@ class ToneSwiperWindow(QMainWindow):
         Upon closing the window, current transcription bubbles are stored in memory,
         and all transcriptions in memory are then saved either as a textgrid, or as json.
         """
+        self.transcription_panel.timer.stop()
         self.audioplayer.pause()
         self.store_settings()
         self.save()
+        self.audioplayer.close()
         event.accept()
 
     def store_current_transcription(self):
@@ -1005,7 +1026,10 @@ def main():
 
     window.resize(1200, 600)
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)  # the handler references the window; let it be cleaned up now
 
 
 if __name__ == '__main__':
