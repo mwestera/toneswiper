@@ -31,8 +31,8 @@ LABELS = {  # 'proto-transcription' -> ToDI label
     'LHH': 'H*LH',  # ditto, but sloppily pressed
     'LHL>': 'L*HL L%',
     'HLL>': 'L*HL L%',
-    'HLH>': 'H*LH H%',
-    'LHH>': 'H*LH H%',
+    'HLH>': 'H*L H%',  # nuclear fall-rise (H*LH being only pre-nuclear)
+    'LHH>': 'H*L H%',  # ditto, but sloppily pressed
     'H>': 'H%',
     'L>': 'L%',
     '<H': '%H',

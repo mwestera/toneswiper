@@ -2,15 +2,17 @@
 The scrolling panel showing the spectrogram, playback position bars and annotation bubbles.
 """
 import logging
+import time
 
 from PyQt6.QtCore import Qt, QTimer, QPointF
-from PyQt6.QtWidgets import QGraphicsView, QGraphicsLineItem, QMessageBox
-from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor
+from PyQt6.QtWidgets import QApplication, QGraphicsView, QGraphicsLineItem, QGraphicsPathItem, QMessageBox
+from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QPainterPath
 
 from .textbubbles import TextBubbleScene, TextBubble
 from . import ui_helpers
 from . import events
 from . import spectogram
+from . import gestures, todi
 
 logger = logging.getLogger('toneswiper')
 
@@ -28,6 +30,7 @@ class TranscriptionPanel(QGraphicsView):
     PROGRESS_LINE_PEN = QPen(QColor(255, 255, 255, 150), 3)
     TRANSCRIPTION_LINE_PEN = QPen(QColor(100, 255, 255, 150), 3)
     CURSOR_LINE_PEN = QPen(QColor(255, 255, 0, 150), 1)
+    GESTURE_PEN = QPen(QColor(255, 255, 0, 200), 3)
 
     REFRESH_TIME = 12
 
@@ -62,6 +65,18 @@ class TranscriptionPanel(QGraphicsView):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(self.REFRESH_TIME)
 
+        # Mouse gestures on the spectrogram (see gestures.py):
+        self.gesture = None  # the gesture in progress (a dict)
+        self.pending_click = None  # a finished single click, which may yet turn out to start a double-click
+        self.pending_click_timer = QTimer(self)
+        self.pending_click_timer.setSingleShot(True)
+        self.pending_click_timer.setInterval(QApplication.styleHints().mouseDoubleClickInterval())
+        self.pending_click_timer.timeout.connect(self.commit_pending_click)
+        self.gesture_trail = QGraphicsPathItem()
+        self.gesture_trail.setPen(self.GESTURE_PEN)
+        self.gesture_trail.setZValue(3)
+        scene.addItem(self.gesture_trail)
+
         # To override scrolling behavior:
         self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
         self._is_scrolling_from_code = False
@@ -71,6 +86,7 @@ class TranscriptionPanel(QGraphicsView):
         Sets up the scene width according to the duration, and passes the path into parselmouth for a spectogram.
         Spectograms are cached.
         """
+        self.cancel_gestures()
         width_px = int(duration * (self.PX_PER_S / 1000))
         self.scene().setSceneRect(0, 0, width_px, 400)
         self.text_bubble_scene.duration_ms = duration
@@ -161,12 +177,115 @@ class TranscriptionPanel(QGraphicsView):
         events.log('seek', method='scrollbar', position=self.audioplayer.position_ms())
     # End of scroll-overriding functions
 
+    # Mouse gestures on the spectrogram, for annotating (see gestures.py):
+    def spectrogram_rect(self):
+        return self.spectogram.sceneBoundingRect() if self.spectogram is not None else None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.start_gesture(event, double=False):
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.start_gesture(event, double=True):
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def start_gesture(self, event, double: bool) -> bool:
+        """
+        Starts a gesture if the press is on the spectrogram (returns whether it did).
+        """
+        scene_pos = self.mapToScene(event.position().toPoint())
+        rect = self.spectrogram_rect()
+        if rect is None or not rect.contains(scene_pos):
+            return False
+        if focus_item := self.scene().focusItem():
+            focus_item.clearFocus()  # finishes editing a bubble, if any
+        rel_x = (scene_pos.x() - rect.left()) / rect.width()
+        if double and self.pending_click is not None:
+            rel_x = self.pending_click['rel_x']  # where the double-click started
+            self.pending_click_timer.stop()
+            self.pending_click = None
+        else:
+            self.commit_pending_click()
+        self.gesture = {'rel_x': rel_x, 'double': double, 'origin': event.position(), 'pressed_at': time.monotonic(),
+                        'moved_at': None, 'points': [self.gesture_point(event)]}
+        trail = QPainterPath(scene_pos)
+        self.gesture_trail.setPath(trail)
+        event.accept()
+        return True
+
+    def gesture_point(self, event) -> tuple[float, float]:
+        """
+        Horizontally in the viewport (unaffected by auto-scrolling); vertically relative to the spectrogram's top.
+        """
+        scene_y = self.mapToScene(event.position().toPoint()).y()
+        return event.position().x(), scene_y - self.spectrogram_rect().top()
+
+    def mouseMoveEvent(self, event):
+        if self.gesture is None:
+            return super().mouseMoveEvent(event)
+        self.gesture['points'].append(self.gesture_point(event))
+        if self.gesture['moved_at'] is None and (event.position() - self.gesture['origin']).manhattanLength() > gestures.HOLD_RADIUS_PX:
+            self.gesture['moved_at'] = time.monotonic()
+        trail = self.gesture_trail.path()
+        trail.lineTo(self.mapToScene(event.position().toPoint()))
+        self.gesture_trail.setPath(trail)
+
+    def mouseReleaseEvent(self, event):
+        if self.gesture is None or event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseReleaseEvent(event)
+        gesture, self.gesture = self.gesture, None
+        self.gesture_trail.setPath(QPainterPath())
+        gesture['points'].append(self.gesture_point(event))
+        still_until = gesture['moved_at'] or time.monotonic()
+        gesture['held'] = (still_until - gesture['pressed_at']) * 1000 >= gestures.HOLD_MS
+        gesture['modifiers'] = event.modifiers()
+        if gesture['moved_at'] is None and not gesture['double'] and not gesture['held']:
+            self.pending_click = gesture  # wait: may be the first half of a double-click
+            self.pending_click_timer.start()
+        else:
+            self.finish_gesture(gesture)
+
+    def commit_pending_click(self):
+        if self.pending_click is not None:
+            gesture, self.pending_click = self.pending_click, None
+            self.finish_gesture(gesture)
+
+    def cancel_gestures(self):
+        self.gesture = self.pending_click = None
+        self.pending_click_timer.stop()
+        self.gesture_trail.setPath(QPainterPath())
+
+    def finish_gesture(self, gesture: dict):
+        """
+        Turns a completed gesture into an annotation (if it corresponds to one).
+        """
+        symbols = gestures.gesture_symbols(gesture['points'], self.spectrogram_rect().height(),
+                                           gesture['double'], gesture['held'])
+        if symbols is None:
+            logger.warning('Not a valid gesture (see the help, F1).')
+            events.log('invalid_gesture', double=gesture['double'], held=gesture['held'],
+                       path=[(round(x), round(y)) for x, y in gesture['points']])
+            return
+        if gesture['modifiers'] & Qt.KeyboardModifier.ControlModifier:
+            symbols.append('!')
+        if gesture['modifiers'] & Qt.KeyboardModifier.ShiftModifier:
+            symbols.append('?')
+        try:
+            label = todi.transcribe(symbols)
+        except ValueError as e:  # shouldn't happen, given gestures.gesture_symbols
+            logger.warning(f'{e} (gesture)')
+            return
+        self.add_transcription(gesture['rel_x'], label, symbols, method='gesture')
+    # End of gesture functions
+
     def get_annotations(self) -> list[TextBubble]:
         return self.scene().list_all_text_bubbles()
 
     def add_annotations(self, annotations: list[tuple[float, str]]):
-        for time, text in annotations:
-            self.text_bubble_scene.new_item_relx(time / self.audioplayer.duration_ms, text)
+        for time_ms, text in annotations:
+            self.text_bubble_scene.new_item_relx(time_ms / self.audioplayer.duration_ms, text)
 
     def remove_all_annotations(self):
         bubbles = self.get_annotations()
@@ -207,10 +326,10 @@ class TranscriptionPanel(QGraphicsView):
         pix_per_frame = self.PX_PER_S / self.audioplayer.sample_rate
         return int(pix / pix_per_frame)
 
-    def add_transcription(self, rel_x: float, text: str, keys: list[str]):
+    def add_transcription(self, rel_x: float, text: str, keys: list[str], method: str = 'hotkey'):
         """
-        Adds an annotation made with hotkeys (keys: the ToDI symbols pressed), at relative position rel_x.
+        Adds an annotation made with hotkeys or a gesture (keys: the ToDI symbols), at relative position rel_x.
         """
         bubbles = self.text_bubble_scene.new_item_relx(rel_x, text)
-        events.log('add_annotation', method='hotkey', label=text, keys=keys,
+        events.log('add_annotation', method=method, label=text, keys=keys,
                     position=round(rel_x * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles])

@@ -8,7 +8,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import todi, events
+from . import todi, events, gestures
 import traceback
 import base64
 
@@ -28,7 +28,7 @@ class HelpOverlay(QWidget):
              "(or choose a save target via the ⚙ button, top right)."
              "<li>Do <code>toneswiper --help</code> for more detail about command-line options."
              "</ul>"
-             + todi.HELP_HTML +
+             + todi.HELP_HTML + gestures.HELP_HTML +
              "<h2>📻 Navigation and audio commands</h2>"
              "<ul>"
              "<li>F1: Display this help"
@@ -46,7 +46,7 @@ class HelpOverlay(QWidget):
 
              "<h2>📝 Editing annotations (text bubbles)</h2>"
              "<ul>"
-             "<li>Double-click in the annotation pane to add an annotation."
+             "<li>Double-click below the spectrogram to add an annotation by typing."
              "<li>When editing an annotation, hit ENTER to stop editing."
              "<li>Click and drag an annotation to move it."
              "<li>When editing an annotation, hit shift+⬅/➡ to slightly move it horizontally."
