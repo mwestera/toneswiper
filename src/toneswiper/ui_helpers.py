@@ -35,8 +35,10 @@ def setup_logging(verbose, measure):
 
     measurer = logging.getLogger("measurer")
     measurer.setLevel(logging.CRITICAL + 1)  # silence
-    if measure:
-        measurer.setLevel(logging.INFO)
+    measurer.propagate = False
+    if not measure:
+        return
+    measurer.setLevel(logging.INFO)
     log_dir = Path("measurements")
     log_dir.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -44,7 +46,6 @@ def setup_logging(verbose, measure):
     file_handler = logging.FileHandler(log_file)
     file_handler.setFormatter(logging.Formatter("[%(asctime)s] %(message)s"))
     measurer.addHandler(file_handler)
-    measurer.propagate = False
 
 
 def measure(func):
