@@ -26,11 +26,13 @@ def setup(enabled: bool, arguments: dict, log_dir: str = 'measurements') -> None
         return
     path = Path(log_dir)
     path.mkdir(exist_ok=True)
-    handler = logging.FileHandler(path / f'{datetime.now().strftime("%Y%m%d_%H%M%S")}.log')
+    log_file = path / f'{datetime.now().strftime("%Y%m%d_%H%M%S")}.log'
+    handler = logging.FileHandler(log_file)
     handler.setFormatter(logging.Formatter('[%(asctime)s] %(message)s'))
     _logger.addHandler(handler)
     _logger.setLevel(logging.INFO)
     log('start', log_version=LOG_VERSION, arguments=arguments)
+    logging.getLogger('toneswiper').info(f'Measuring annotator behaviour; saving to {log_file.resolve()}')
 
 
 def log(action: str, **fields) -> None:
