@@ -8,6 +8,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
 import parselmouth
+import soundfile
 import warnings
 
 
@@ -43,7 +44,9 @@ def make_spectogram_cached(path):
     Wrapper around parselmouth spectogram and pitch extraction, to be able to
     cache it (per .wav file path).
     """
-    snd = parselmouth.Sound(str(path))
+    # Same decoder as the audio player, so that the spectrogram lines up exactly (e.g., mp3 decoders differ in padding).
+    samples, sample_rate = soundfile.read(path, always_2d=True)
+    snd = parselmouth.Sound(samples.T, sampling_frequency=sample_rate)
     pitch = snd.to_pitch(None)
     pre = snd.copy()
     pre.pre_emphasize()
