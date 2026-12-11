@@ -1,7 +1,6 @@
 """
 Audio playback with time stretching (slower playback at the same pitch) and a delayed 'ghost' position.
 """
-import sys
 import logging
 import threading
 
@@ -9,25 +8,17 @@ from PyQt6.QtCore import Qt, QTimer, QObject
 
 import numpy
 import soundfile
-try:
-    import sounddevice
-except OSError as e:
-    # At import, sounddevice only raises OSError when finding/loading the PortAudio library fails. On macOS and
-    # Windows it bundles that library; on Linux it must be installed separately (pip cannot do that).
-    if not sys.platform.startswith('linux'):
-        raise
-    sys.exit(f'Error: {e}\nToneSwiper needs the PortAudio audio library. On Debian/Ubuntu, install it with:\n'
-             f'    sudo apt install libportaudio2')
 import pylibrb
+
+from .audio_output import open_output_stream
 
 logger = logging.getLogger('toneswiper')
 
-
 class AudioPlayer(QObject):
     """
-    Wraps QMediaPlayer, mainly to facilitate displaying a more smoothly moving progress bar (because at least
-    some audio back-ends may update position only once every 50-100ms), by virtue of self.estimate_current_position,
-    as well as a delayed progress bar, by virtue of self.get_delayed_position
+    Streams audio through a time stretcher (slower playback at the same pitch), and estimates the current position
+    between callbacks for a smoothly moving progress bar (self.estimate_current_position), as well as a delayed
+    'ghost' position for timing annotations (self.actual_ghost_delay).
     """
 
     # UI things
@@ -41,6 +32,9 @@ class AudioPlayer(QObject):
     PLAYBACK_RATE = 1
     PLAYBACK_RATE_DELTA = .1
     CHUNK_SIZE = 4096  # smaller gives more clicks; bigger is slower and less reactive
+
+    SCRUB_GAIN = .6  # volume while scrolling/seeking repeatedly (otherwise fragments sound like a chorus)
+    SCRUB_RELEASE_MS = 150  # back to full volume after this long without scrolling
 
     MAX_PLAYBACK_RATE = 1.0
     MIN_PLAYBACK_RATE = 0.4
@@ -70,7 +64,7 @@ class AudioPlayer(QObject):
         self.n_frames = None
         self.sample_rate_ms = None
 
-        # The audio callback runs on PortAudio's thread; guards position/stretcher state shared with the Qt thread.
+        # The audio callback runs on the audio thread; guards position/stretcher state shared with the GUI thread.
         self._lock = threading.Lock()
 
         # Also store a 'ghost' of the playback position, with some delay
@@ -81,6 +75,14 @@ class AudioPlayer(QObject):
         self.ghost_countdown.setInterval(self.GHOST_COUNTDOWN_PERIOD)
         self.ghost_countdown.timeout.connect(self.manage_ghost_delay)
         self.ghost_countdown.start()
+
+        # Volume, lowered while scrolling; changes are faded in over one block (in the audio callback):
+        self.gain = 1.0
+        self.applied_gain = 1.0
+        self.scrub_timer = QTimer(self)
+        self.scrub_timer.setSingleShot(True)
+        self.scrub_timer.setInterval(self.SCRUB_RELEASE_MS)
+        self.scrub_timer.timeout.connect(self.end_scrub)
 
     def load_file(self, path: str) -> None:
         """
@@ -109,7 +111,7 @@ class AudioPlayer(QObject):
         self.decreasing_ghost_delay = False
         self.actual_ghost_delay = self.GHOST_DELAY_FRAMES
 
-        self.audiostream = sounddevice.OutputStream(
+        self.audiostream = open_output_stream(
             samplerate=self.sample_rate,
             channels=self.n_channels,
             callback=self.audio_callback,
@@ -122,7 +124,7 @@ class AudioPlayer(QObject):
 
     def audio_callback(self, outdata, n_frames, time, status):
         """
-        As called by a sounddevice.OutputStream().
+        As called by the output stream (see open_output_stream), on its own thread.
         """
         with self._lock:
             if self.current_pos_played >= len(self.audio_data):
@@ -146,7 +148,9 @@ class AudioPlayer(QObject):
             audio_stretched = self.stretcher.retrieve(n_frames).transpose()
 
             n_output_frames = min(len(audio_stretched), len(outdata))
-            outdata[:n_output_frames, :] = audio_stretched[:n_output_frames, :]
+            gain = numpy.linspace(self.applied_gain, self.gain, n_output_frames, dtype='float32')[:, None]
+            outdata[:n_output_frames, :] = audio_stretched[:n_output_frames, :] * gain
+            self.applied_gain = self.gain
             if n_output_frames < len(outdata):
                 outdata[n_output_frames:, :] = 0
 
@@ -180,10 +184,7 @@ class AudioPlayer(QObject):
         """
         Current time of the audio stream, or None if the stream is closed or unavailable.
         """
-        try:
-            return self.audiostream.time * 1000 if self.audiostream else None
-        except sounddevice.PortAudioError:
-            return None
+        return self.audiostream.time * 1000 if self.audiostream else None
 
     def estimate_current_position(self) -> int:
         """
@@ -217,6 +218,16 @@ class AudioPlayer(QObject):
         Converts number of frames to number of milliseconds, taking playback rate into account.
         """
         return int(frame / self.sample_rate_ms) / self.PLAYBACK_RATE
+
+    def scrub(self):
+        """
+        To be called upon each scroll/seek step: lowers the volume until scrolling stops for a moment.
+        """
+        self.gain = self.SCRUB_GAIN
+        self.scrub_timer.start()
+
+    def end_scrub(self):
+        self.gain = 1.0
 
     def manage_ghost_delay(self):
         """
@@ -292,7 +303,7 @@ class AudioPlayer(QObject):
                     self.actual_ghost_delay = self.GHOST_DELAY_FRAMES
                     self.decreasing_ghost_delay = False
             self.is_playing = True
-            self.audiostream.start()  # TODO: can raise sounddevice.PortAudioError on windows?
+            self.audiostream.start()
 
     def increase_seek_step(self):
         self.SEEK_STEP_FRAMES = min(16000 * 10, self.SEEK_STEP_FRAMES + self.SEEK_STEP_DELTA)
@@ -336,30 +347,24 @@ class AudioPlayer(QObject):
         """
         Returns whether the rate changed (i.e., wasn't at its limit already).
         """
-        if self.PLAYBACK_RATE >= self.MAX_PLAYBACK_RATE:
-            return False
-        was_playing = self.is_playing
-        self.current_pos_consumed = self.estimate_current_position()
-        self.pause()
-        self.PLAYBACK_RATE = min(self.MAX_PLAYBACK_RATE, self.PLAYBACK_RATE + self.PLAYBACK_RATE_DELTA)
-        self.stretcher.reset()
-        if was_playing:
-            self.toggle_play_pause()
-        return True
+        return self.change_playback_rate(+self.PLAYBACK_RATE_DELTA)
 
     def decrease_playback_rate(self) -> bool:
         """
         Returns whether the rate changed (i.e., wasn't at its limit already).
         """
-        if self.PLAYBACK_RATE <= self.MIN_PLAYBACK_RATE:
+        return self.change_playback_rate(-self.PLAYBACK_RATE_DELTA)
+
+    def change_playback_rate(self, delta: float) -> bool:
+        """
+        Changes the rate without interrupting playback: the stretcher adapts on the fly (in the audio callback).
+        (Stopping and restarting the stream instead made old and new audio overlap with Qt's audio output.)
+        """
+        new_rate = round(min(max(self.PLAYBACK_RATE + delta, self.MIN_PLAYBACK_RATE), self.MAX_PLAYBACK_RATE), 1)
+        if new_rate == self.PLAYBACK_RATE:
             return False
-        was_playing = self.is_playing
-        self.current_pos_consumed = self.estimate_current_position()
-        self.pause()
-        self.PLAYBACK_RATE = max(self.MIN_PLAYBACK_RATE, self.PLAYBACK_RATE - self.PLAYBACK_RATE_DELTA)
-        self.stretcher.reset()
-        if was_playing:
-            self.toggle_play_pause()
+        with self._lock:
+            self.PLAYBACK_RATE = new_rate
         return True
 
     SETTINGS = ('PLAYBACK_RATE', 'GHOST_DELAY_FRAMES', 'SEEK_STEP_FRAMES')  # user-adjustable, remembered

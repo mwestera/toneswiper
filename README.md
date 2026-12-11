@@ -26,12 +26,6 @@ To install the latest version potentially in development, install directly from 
 pip install git+https://github.com/mwestera/toneswiper
 ```
 
-On Linux, you may need to install the PortAudio audio library (ToneSwiper will tell you if so):
-
-```bash
-sudo apt install libportaudio2
-```
-
 ## Usage
 
 On the command-line, a typical usage would be to navigate to a folder with one or more `.wav`-files (`cd some/folder/with/wav/files`) to be transcribed, and do:

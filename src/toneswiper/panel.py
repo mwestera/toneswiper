@@ -138,11 +138,13 @@ class TranscriptionPanel(QGraphicsView):
             self.manualScrollContentsBy(dx, dy)
 
     def manualCenterOn(self, pos):
+        self.audioplayer.scrub()
         self.audioplayer.seek_position_absolute(self.pix_to_frame(pos))
         events.log('seek', method='center', position=self.audioplayer.position_ms())
 
     def manualScrollContentsBy(self, dx, dy, method='scroll'):
         x = self.frame_to_pix(self.audioplayer.estimate_current_position()) - dx  # minus because wrt to CONTENT
+        self.audioplayer.scrub()
         self.audioplayer.seek_position_absolute(self.pix_to_frame(x))
         events.log('seek', method=method, position=self.audioplayer.position_ms())
 
@@ -154,6 +156,7 @@ class TranscriptionPanel(QGraphicsView):
 
     def scroll_bar_interceptor(self, dx):
         x = self.frame_to_pix(self.audioplayer.estimate_current_position()) + dx
+        self.audioplayer.scrub()
         self.audioplayer.set_position(self.pix_to_frame(x))
         events.log('seek', method='scrollbar', position=self.audioplayer.position_ms())
     # End of scroll-overriding functions

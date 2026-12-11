@@ -271,10 +271,14 @@ class ToneSwiperWindow(QMainWindow):
             return
         elif key in Keys.FORWARD:
             self.currently_pressed_keys_tracker.reset()
+            if event.isAutoRepeat():
+                self.audioplayer.scrub()
             self.audioplayer.seek_forward()
             self.log_seek('forward')
         elif key in Keys.BACKWARD:
             self.currently_pressed_keys_tracker.reset()
+            if event.isAutoRepeat():
+                self.audioplayer.scrub()
             self.audioplayer.seek_backward()
             self.log_seek('backward')
         elif key in Keys.MOREDELAY | Keys.LESSDELAY:
