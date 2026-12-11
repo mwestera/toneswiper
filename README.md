@@ -26,10 +26,10 @@ To install the latest version potentially in development, install directly from 
 pip install git+https://github.com/mwestera/toneswiper
 ```
 
-On Linux, you may need to install these audio libraries (in case of `OSError: PortAudio library not found`):
+On Linux, you may need to install the PortAudio audio library (ToneSwiper will tell you if so):
 
 ```bash
-apt install libportaudio2 portaudio19-dev
+sudo apt install libportaudio2
 ```
 
 ## Usage
@@ -40,7 +40,7 @@ On the command-line, a typical usage would be to navigate to a folder with one o
 toneswiper *.wav
 ```
 
-This will start the gui app to let you annotate the selected sound files. It can be almost exclusively controlled by the keyboard; press `F1` to open a help window explaining the keyboard controls.
+This will start the gui app to let you annotate the selected sound files (other formats such as `.flac`, `.mp3` and `.ogg` work too). It can be almost exclusively controlled by the keyboard; press `F1` to open a help window explaining the keyboard controls.
 
 If your folder also contains `.TextGrid` files (with names matching the `.wav` files), as exported from Praat, and/or you want to save your annotations to such files, you can do the following:
 
@@ -54,6 +54,14 @@ You can also customize the tier to which the annotations are saved:
 
 ```bash
 toneswiper *.wav --textgrid todi2
+```
+
+If you forgot `--json` or `--textgrid`, you can still choose where to save via the ⚙ button (top right), which can also reset playback speed, delay and seek step (these are remembered between sessions).
+
+To convert annotations in JSON to TextGrid files afterwards:
+
+```bash
+toneswiper-json2textgrid annotations.json --tier ToDI
 ```
 
 To measure annotation speed, hotkey usage etc., include `--measure` option. This will create a `measurements` folder containing a time-stamped `.log` file. 
