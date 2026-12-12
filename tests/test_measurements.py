@@ -3,7 +3,7 @@ import logging
 
 import pytest
 
-from toneswiper import events
+from toneswiper import measurements
 
 
 @pytest.fixture(autouse=True)
@@ -23,20 +23,20 @@ def read_log(log_dir):
 
 
 def test_disabled_writes_nothing(tmp_path):
-    events.setup(enabled=False, arguments={}, log_dir=str(tmp_path / 'measurements'))
-    events.log('seek', position=1)
+    measurements.setup(enabled=False, arguments={}, log_dir=str(tmp_path / 'measurements'))
+    measurements.log('seek', position=1)
     assert not (tmp_path / 'measurements').exists()
 
 
 def test_enabled_writes_json_lines(tmp_path, caplog):
     log_dir = tmp_path / 'measurements'
     with caplog.at_level(logging.INFO, logger='toneswiper'):
-        events.setup(enabled=True, arguments={'file': ['a.wav']}, log_dir=str(log_dir))
+        measurements.setup(enabled=True, arguments={'file': ['a.wav']}, log_dir=str(log_dir))
     [log_file] = list(log_dir.iterdir())
     assert str(log_file) in caplog.text  # tells the user where measurements go
-    events.log('seek', method='forward', position=1500)
-    events.log('save', transcriptions={'a.wav': [(1.0, 'H*')]})
+    measurements.log('seek', method='forward', position=1500)
+    measurements.log('save', transcriptions={'a.wav': [(1.0, 'H*')]})
     rows = read_log(log_dir)
-    assert rows[0] == {'action': 'start', 'log_version': events.LOG_VERSION, 'arguments': {'file': ['a.wav']}}
+    assert rows[0] == {'action': 'start', 'log_version': measurements.LOG_VERSION, 'arguments': {'file': ['a.wav']}}
     assert rows[1] == {'action': 'seek', 'method': 'forward', 'position': 1500}
     assert rows[2] == {'action': 'save', 'transcriptions': {'a.wav': [[1.0, 'H*']]}}

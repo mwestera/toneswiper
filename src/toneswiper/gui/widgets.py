@@ -9,7 +9,7 @@ import traceback
 from PyQt6.QtCore import Qt, QObject, QEvent
 from PyQt6.QtWidgets import QApplication, QScrollBar, QStyleOptionSlider, QStyle, QWidget, QVBoxLayout, QLabel
 
-from .. import scheme, events
+from .. import scheme, measurements
 from . import gestures
 
 logger = logging.getLogger('toneswiper')
@@ -159,7 +159,7 @@ class HelpOverlay(QWidget):
         layout.addWidget(label)
 
     def display_panel(self):
-        events.log('show_help')
+        measurements.log('show_help')
         self.show()
         self.activateWindow()
         self.raise_()
@@ -177,5 +177,5 @@ class HelpOverlay(QWidget):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        events.log('close_help')
+        measurements.log('close_help')
         super().closeEvent(event)

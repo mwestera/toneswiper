@@ -44,7 +44,7 @@
 - Changing playback speed no longer interrupts playback.
 - Lower volume while scrolling or holding the seek keys.
 - New measurement log format (`--measure`): explicit events with positions in ms and annotation ids (see
-  `events.py`); `scripts/analyze_measurements.py` reads both formats.
+  `measurements.py`); `scripts/analyze_measurements.py` reads both formats.
 - Code restructured: ToDI scheme in `todi.py` (no Qt), audio player, panel, window and app in separate modules.
 - Tests (`pytest`).
 - Downstep also for `L*HL L%` (giving `L*!HL L%`).

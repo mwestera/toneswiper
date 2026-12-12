@@ -20,7 +20,7 @@ from PyQt6.QtCore import Qt, QObject, QTimer, QPointF, QVariantAnimation
 from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
 from PyQt6.QtGui import QPen, QColor, QPainterPath, QBrush
 
-from .. import events, scheme, todi
+from .. import measurements, scheme, todi
 from .textbubbles import TRACE_COLORS
 
 logger = logging.getLogger('toneswiper')
@@ -323,7 +323,7 @@ class GestureInput(QObject):
         result = self.label(gesture)
         if result is None:
             logger.warning('Not a valid gesture (see the help, F1).')
-            events.log('invalid_gesture', held=gesture['held'], path=[(round(x), round(y)) for x, y in gesture['points']])
+            measurements.log('invalid_gesture', held=gesture['held'], path=[(round(x), round(y)) for x, y in gesture['points']])
             return
         symbols, label = result
         self.view.add_transcription([(part, gesture['rel_x']) for part in label.split()], label, symbols, method='gesture')

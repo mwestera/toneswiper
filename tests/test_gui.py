@@ -12,7 +12,7 @@ try:
     from PyQt6.QtCore import Qt, QSettings, QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
     from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
-    from toneswiper import events
+    from toneswiper import measurements
     from toneswiper.gui import gestures
     from toneswiper.gui import window
 except ImportError:  # no Qt
@@ -45,7 +45,7 @@ def make_window(qtbot, fake_audio_stream, monkeypatch, make_audio, tmp_path):
 @pytest.fixture
 def event_log(tmp_path):
     log_dir = tmp_path / 'measurements'
-    events.setup(enabled=True, arguments={}, log_dir=str(log_dir))
+    measurements.setup(enabled=True, arguments={}, log_dir=str(log_dir))
     yield lambda: [json.loads(line.split('] ', 1)[1]) for line in next(log_dir.iterdir()).read_text().splitlines()]
     logger = logging.getLogger('measurer')
     for handler in list(logger.handlers):

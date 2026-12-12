@@ -13,7 +13,7 @@ from PyQt6.QtCore import QTimer, QByteArray, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QIcon, QPixmap
 
-from . import cli, events, io
+from . import cli, measurements, io
 from .gui import widgets
 from .gui.window import ToneSwiperWindow
 
@@ -28,7 +28,7 @@ def main():
     args = cli.parse_args()
 
     cli.setup_logging(verbose=args.verbose)
-    events.setup(enabled=args.measure is not None, arguments=vars(args), log_dir=args.measure)
+    measurements.setup(enabled=args.measure is not None, arguments=vars(args), log_dir=args.measure)
 
     if not (args.json or args.textgrid):
         logger.warning('No save target chosen (--json or --textgrid); you can still choose one via the ⚙ button, '

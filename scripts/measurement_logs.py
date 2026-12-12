@@ -1,5 +1,5 @@
 """
-Translates measurement logs of the current format (version 2, see toneswiper/events.py) into rows of the
+Translates measurement logs of the current format (version 2, see toneswiper/measurements.py) into rows of the
 version 1 format (method names and arguments; ToneSwiper <= 0.3.3), which analyze_measurements.py expects.
 Rows are dicts as read from the log, i.e., including "time"; events without a version 1 counterpart are kept as is
 (the analysis ignores them).

@@ -10,7 +10,7 @@ from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QTransform
 from .textbubbles import TextBubbleScene, TextBubble, ROW_HEIGHT, ROWS
 from .gestures import GestureInput
 from ..history import History
-from .. import events, spectrogram
+from .. import measurements, spectrogram
 from . import widgets
 
 logger = logging.getLogger('toneswiper')
@@ -284,18 +284,18 @@ class TranscriptionPanel(QGraphicsView):
     def manualCenterOn(self, pos):
         self.audioplayer.scrub()
         self.audioplayer.seek_position_absolute(self.pix_to_frame(pos))
-        events.log('seek', method='center', position=self.audioplayer.position_ms())
+        measurements.log('seek', method='center', position=self.audioplayer.position_ms())
 
     def manualScrollContentsBy(self, dx, dy, method='scroll'):
         x = self.frame_to_pix(self.audioplayer.estimate_current_position()) - dx  # minus because wrt to CONTENT
         self.audioplayer.scrub()
         self.audioplayer.seek_position_absolute(self.pix_to_frame(x))
-        events.log('seek', method=method, position=self.audioplayer.position_ms())
+        measurements.log('seek', method=method, position=self.audioplayer.position_ms())
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:  # zoom (also pinching, on some trackpads)
             self.set_zoom(self.zoom * self.ZOOM_STEP ** (event.angleDelta().y() / 120))
-            events.log('zoom', zoom=self.zoom)
+            measurements.log('zoom', zoom=self.zoom)
             if (status_bar := getattr(self.window(), 'statusBar', None)) is not None:
                 status_bar().showMessage(f'Zoom: {self.zoom:.2f} ×', 2000)
             event.accept()
@@ -308,7 +308,7 @@ class TranscriptionPanel(QGraphicsView):
         x = self.frame_to_pix(self.audioplayer.estimate_current_position()) + dx
         self.audioplayer.scrub()
         self.audioplayer.set_position(self.pix_to_frame(x))
-        events.log('seek', method='scrollbar', position=self.audioplayer.position_ms())
+        measurements.log('seek', method='scrollbar', position=self.audioplayer.position_ms())
     # End of scroll-overriding functions
 
     # Mouse gestures on the spectrogram, for annotating (handled by self.gesture_input):
@@ -343,7 +343,7 @@ class TranscriptionPanel(QGraphicsView):
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
         if not visible.contains(bubble.sceneBoundingRect()):
             self.audioplayer.seek_position_absolute(int(bubble.relative_x * self.audioplayer.n_frames))
-            events.log('seek', method='tab', position=self.audioplayer.position_ms())
+            measurements.log('seek', method='tab', position=self.audioplayer.position_ms())
 
     def get_annotations(self) -> list[TextBubble]:
         return self.scene().list_all_text_bubbles()
@@ -358,7 +358,7 @@ class TranscriptionPanel(QGraphicsView):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.No:
             return
 
-        events.log('remove_all', annotations=[bubble.event_fields() for bubble in bubbles])
+        measurements.log('remove_all', annotations=[bubble.event_fields() for bubble in bubbles])
         for bubble in bubbles:
             bubble.scene().removeItem(bubble)
         self.record_history()
@@ -405,7 +405,7 @@ class TranscriptionPanel(QGraphicsView):
             bubble.scene().removeItem(bubble)
         for rel_x, label in state:
             self.text_bubble_scene.new_item_relx(rel_x, label)
-        events.log(action, annotations=[(round(rel_x * self.audioplayer.duration_ms), label) for rel_x, label in state])
+        measurements.log(action, annotations=[(round(rel_x * self.audioplayer.duration_ms), label) for rel_x, label in state])
 
     def get_last_annotated_frame(self):
         if bubbles := self.get_annotations():
@@ -433,7 +433,7 @@ class TranscriptionPanel(QGraphicsView):
         """
         bubbles = [bubble for part, rel_x in placements for bubble in self.text_bubble_scene.new_item_relx(rel_x, part)]
         self.note_annotation(method)
-        events.log('add_annotation', method=method, label=label, keys=keys,
+        measurements.log('add_annotation', method=method, label=label, keys=keys,
                    position=round(placements[0][1] * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles],
                    parts=[bubble.event_fields() for bubble in bubbles])
         self.record_history()

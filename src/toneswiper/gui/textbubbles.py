@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import QGraphicsScene, QGraphicsTextItem
 from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QBrush, QPen, QPolygonF, QColor
 import itertools
 
-from .. import events, scheme
+from .. import measurements, scheme
 
 ROW_HEIGHT = 50
 ROWS = 4  # below the spectrogram, for bubbles that would overlap
@@ -156,7 +156,7 @@ class TextBubble(QGraphicsTextItem):
             scene.annotations_changed()
 
     def register_shift_left_right(self):
-        events.log('move_annotation', method='keyboard', **self.event_fields())
+        measurements.log('move_annotation', method='keyboard', **self.event_fields())
         self.changed()
 
     def contextMenuEvent(self, event: QContextMenuEvent):
@@ -164,7 +164,7 @@ class TextBubble(QGraphicsTextItem):
         Right click removes a TextBubble.
         """
         if scene := self.scene():
-            events.log('delete_annotation', method='right_click', **self.event_fields())
+            measurements.log('delete_annotation', method='right_click', **self.event_fields())
             scene.removeItem(self)
             self.changed(scene)
 
@@ -187,7 +187,7 @@ class TextBubble(QGraphicsTextItem):
             self.register_mouse_move()
 
     def register_mouse_move(self):
-        events.log('move_annotation', method='mouse', **self.event_fields())
+        measurements.log('move_annotation', method='mouse', **self.event_fields())
         self.changed()
 
     def focusOutEvent(self, event):
@@ -229,14 +229,14 @@ class TextBubble(QGraphicsTextItem):
         changed = True
         if self.created_by_mouse:
             if text:
-                events.log('add_annotation', method='mouse', **fields)
+                measurements.log('add_annotation', method='mouse', **fields)
                 self.created_by_mouse = False
             else:
                 changed = False
         elif not text:
-            events.log('delete_annotation', method='edit', **{**fields, 'label': self.text_before_edit})
+            measurements.log('delete_annotation', method='edit', **{**fields, 'label': self.text_before_edit})
         elif text != self.text_before_edit:
-            events.log('edit_annotation', before=self.text_before_edit, after=text, **fields)
+            measurements.log('edit_annotation', before=self.text_before_edit, after=text, **fields)
         else:
             changed = False
         self.text_before_edit = text
@@ -264,7 +264,7 @@ class TextBubble(QGraphicsTextItem):
             self.item_to_focus_next[0] = new_item
             new_items.append(new_item)
         if log:
-            events.log('split_annotation', **fields, into=[item.event_fields() for item in new_items])
+            measurements.log('split_annotation', **fields, into=[item.event_fields() for item in new_items])
         return new_items
 
     def snap(self):
@@ -414,7 +414,7 @@ class TextBubbleScene(QGraphicsScene):
         )
         if not all_textboxes:
             return None
-        events.log('tab', backward=backward)
+        measurements.log('tab', backward=backward)
 
         if already_focused_textbox:
             current_focus_idx = all_textboxes.index(already_focused_textbox)

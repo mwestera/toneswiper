@@ -10,7 +10,7 @@ from PyQt6.QtCore import Qt, QObject, QEvent, QSettings, QTimer
 from PyQt6.QtGui import QShortcut, QKeySequence, QActionGroup
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 
-from .. import io, events, scheme
+from .. import io, measurements, scheme
 from ..audioplayer import AudioPlayer
 from .panel import TranscriptionPanel
 from .widgets import HelpOverlay
@@ -212,7 +212,7 @@ class ToneSwiperWindow(QMainWindow):
         self.transcription_panel.start_history(current_wav_path)
         self.transcription_loaded = True
 
-        events.log('load_sound', method=method, path=current_wav_path, duration=duration,
+        measurements.log('load_sound', method=method, path=current_wav_path, duration=duration,
                    framerate=self.audioplayer.sample_rate)
 
         for neighbor in (idx + 1, idx - 1):  # likely to be shown next
@@ -272,7 +272,7 @@ class ToneSwiperWindow(QMainWindow):
                 return False
         self.save_as_json, self.save_as_textgrid_tier, self.json_other_entries = path, None, other_entries
         self.update_filename_label()
-        events.log('choose_save_target', json=path)
+        measurements.log('choose_save_target', json=path)
         return self.save_now()
 
     def save_now(self) -> bool:
@@ -304,7 +304,7 @@ class ToneSwiperWindow(QMainWindow):
         self.save_as_textgrid_tier, self.save_as_json = tier, None
         self.update_filename_label()
         self.save_now()
-        events.log('choose_save_target', textgrid=tier)
+        measurements.log('choose_save_target', textgrid=tier)
 
     def set_delay_bar_mode(self, mode: str, store: bool = True):
         if mode not in TranscriptionPanel.DELAY_BAR_MODES:
@@ -314,7 +314,7 @@ class ToneSwiperWindow(QMainWindow):
             action.setChecked(action.data() == mode)
         if store:
             self.settings.setValue('DELAY_BAR', mode)
-            events.log('delay_bar_mode', mode=mode)
+            measurements.log('delay_bar_mode', mode=mode)
 
     def load_settings(self):
         stored = {name: self.settings.value(name, type=float) for name in AudioPlayer.SETTINGS if self.settings.contains(name)}
@@ -332,7 +332,7 @@ class ToneSwiperWindow(QMainWindow):
         self.transcription_panel.set_zoom(1.0)
         self.update_playback_rate_label()
         self.store_settings()
-        events.log('reset_settings', **self.playback_settings())
+        measurements.log('reset_settings', **self.playback_settings())
 
     def playback_settings(self) -> dict:
         """
@@ -342,7 +342,7 @@ class ToneSwiperWindow(QMainWindow):
                 'seek_step': self.audioplayer.seek_step_ms()}
 
     def log_seek(self, method: str):
-        events.log('seek', method=method, position=self.audioplayer.position_ms())
+        measurements.log('seek', method=method, position=self.audioplayer.position_ms())
 
     def keyPressEvent(self, event):
         """
@@ -360,7 +360,7 @@ class ToneSwiperWindow(QMainWindow):
         if key in Keys.PAUSE:
             self.currently_pressed_keys_tracker.reset()
             self.audioplayer.toggle_play_pause()
-            events.log('play' if self.audioplayer.is_playing else 'pause', position=self.audioplayer.position_ms())
+            measurements.log('play' if self.audioplayer.is_playing else 'pause', position=self.audioplayer.position_ms())
             return
         elif key in Keys.FORWARD:
             self.currently_pressed_keys_tracker.reset()
@@ -378,13 +378,13 @@ class ToneSwiperWindow(QMainWindow):
             more = key in Keys.MOREDELAY
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 self.audioplayer.increase_seek_step() if more else self.audioplayer.decrease_seek_step()
-                events.log('change_seek_step', **self.playback_settings())
+                measurements.log('change_seek_step', **self.playback_settings())
             elif not self.transcription_panel.reveal_delay_bar():  # (if it was hidden: only shown, this time)
                 self.audioplayer.increase_ghost_delay() if more else self.audioplayer.decrease_ghost_delay()
-                events.log('change_ghost_delay', **self.playback_settings())
+                measurements.log('change_ghost_delay', **self.playback_settings())
         elif key in Keys.SLOWER | Keys.FASTER:
             if self.audioplayer.increase_playback_rate() if key in Keys.FASTER else self.audioplayer.decrease_playback_rate():
-                events.log('change_playback_rate', **self.playback_settings())
+                measurements.log('change_playback_rate', **self.playback_settings())
             self.update_playback_rate_label()
         elif key in Keys.NEXT or (key == Qt.Key.Key_Right and event.modifiers() & Qt.KeyboardModifier.AltModifier):
             self.next()
@@ -449,7 +449,7 @@ class ToneSwiperWindow(QMainWindow):
                 transcription = scheme.current.transcribe(self.current_key_sequence)
             except ValueError as e:
                 logger.warning(e)
-                events.log('invalid_key_sequence', keys=self.current_key_sequence)
+                measurements.log('invalid_key_sequence', keys=self.current_key_sequence)
             else:
                 placements = [(part, time_ms / self.audioplayer.duration_ms)
                               for part, time_ms in scheme.current.align(transcription, self.current_key_times)]
@@ -578,5 +578,5 @@ class ToneSwiperWindow(QMainWindow):
                 break
             elif answer == QMessageBox.StandardButton.Cancel:
                 return False
-        events.log('save', transcriptions=self.transcriptions_as_dict())
+        measurements.log('save', transcriptions=self.transcriptions_as_dict())
         return True

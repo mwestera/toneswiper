@@ -4,7 +4,7 @@ names '<transcriber>-<transcribed>', roles 'giver'/'follower', annotators 'mw'/'
 
     python scripts/analyze_measurements.py measurements/*.log
 
-Reads both log formats: the current one (see toneswiper/events.py) is first translated into the old one
+Reads both log formats: the current one (see toneswiper/measurements.py) is first translated into the old one
 (see measurement_logs.py), so that the analysis itself is unchanged.
 """
 import pandas
