@@ -3,7 +3,7 @@ Mouse gestures on the spectrogram (left button), as an alternative to the hotkey
 Qt), and recording/drawing them from mouse events (GestureInput). The shapes (see SHAPES):
 
 - click high/low (upper/lower half);
-- drag up/down, low-high-low, high-low-high;
+- drag up/down, low-high-low, high-low-high (rightward, or straight up/down: not leftward);
 - click high, hold, then drag down a bit;
 - drag right/left (horizontally), at high/middle/low height (upper/middle/lower third).
 
@@ -31,6 +31,7 @@ MIN_VERTICAL_FRACTION = .1  # of the spectrogram's height: smaller vertical move
 MIN_HORIZONTAL_PX = 30  # for a horizontal drag (boundaries)
 HORIZONTAL_RATIO = 2  # a horizontal drag moves at least this much more horizontally than vertically
 ZIGZAG_FRACTION = .05  # of the spectrogram's height: a horizontal drag may not go up and down by more than this
+MAX_LEFTWARD_PX = 10  # vertical drags (accents) may not move leftward (against time) more than this
 CHANT_MAX_FRACTION = .3  # of the spectrogram's height: holding then dragging down further is just H*L
 
 
@@ -97,6 +98,8 @@ def gesture_shape(points: list[tuple[float, float]], height: float, held: bool) 
         return f'drag_{direction}_{height_name}'
 
     path = ''.join(tones(ys, height))
+    if len(path) > 1 and dx < -MAX_LEFTWARD_PX:  # e.g., a fall drawn right-to-left: contradicts time
+        return None
     if held and path == 'HL' and ys[0] < height / 2 and max(ys) - ys[0] < CHANT_MAX_FRACTION * height:
         return 'hold_drag_down'
     return {'H': 'click_high', 'L': 'click_low', 'LH': 'drag_up', 'HL': 'drag_down', 'LHL': 'drag_low_high_low',
@@ -123,7 +126,7 @@ def gesture_symbols(points: list[tuple[float, float]], height: float, held: bool
 
 HELP = [  # for the help text: (gesture, [(variant, shape)]); the labels come from the scheme in use
     ('Click', [('high (upper half)', 'click_high'), ('low (lower half)', 'click_low')]),
-    ('Drag', [('up', 'drag_up'), ('down', 'drag_down'), ('low-high-low', 'drag_low_high_low'),
+    ('Drag (not leftward)', [('up', 'drag_up'), ('down', 'drag_down'), ('low-high-low', 'drag_low_high_low'),
               ('high-low-high', 'drag_high_low_high')]),
     ('Click high and hold', [('then drag down a bit', 'hold_drag_down')]),
     ('Drag right', [('high (upper third)', 'drag_right_high'), ('middle', 'drag_right_middle'),

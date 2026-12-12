@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Gestures: accents can't be drawn leftward (against time); leftward drags are only for left boundaries.
+
 ## 0.5.0 (2026-12-12)
 
 - Mouse gestures on the spectrogram for annotating (see the help, F1, or `gui/gestures.py`): clicks and vertical drags for accents, horizontal drags for boundaries (rightward for right boundaries, leftward for left ones); left mouse button only, which also suits trackpads.

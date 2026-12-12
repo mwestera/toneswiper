@@ -72,6 +72,17 @@ def test_sloping_boundary_drag():
     assert label([(500 + 10 * i, HIGH - 10 + 2 * i) for i in range(10)]) == 'H%'  # 18 px down over 90 px
 
 
+@pytest.mark.parametrize('ys', [(HIGH, LOW), (LOW, HIGH), (LOW, HIGH, LOW), (HIGH, LOW, HIGH)])
+def test_accent_drags_not_leftward(ys):
+    assert gestures.gesture_symbols(path(*ys, dx=-5), H, False) is None  # drawn right-to-left
+    assert gestures.gesture_symbols(path(*ys, dx=-.4), H, False) is not None  # straight(ish), < 10 px leftward: fine
+    assert gestures.gesture_symbols(path(*ys, dx=5), H, False) is not None
+
+
+def test_chant_not_leftward():
+    assert gestures.gesture_symbols(path(HIGH, HIGH + 25, dx=-2), H, True) is None
+
+
 def test_diagonal_drag_is_vertical():
     points = [(500 + i * 4, HIGH + i * 10) for i in range(11)]  # 40 px right, 100 px down
     assert label(points) == 'H*L'
@@ -117,10 +128,10 @@ def test_help_matches_gestures():
     examples = {
         ('Click', 'high (upper half)'): ([(500, HIGH)], False),
         ('Click', 'low (lower half)'): ([(500, LOW)], False),
-        ('Drag', 'up'): (path(MID + 40, HIGH), False),
-        ('Drag', 'down'): (path(MID - 40, LOW), False),
-        ('Drag', 'low-high-low'): (path(LOW, HIGH, LOW), False),
-        ('Drag', 'high-low-high'): (path(HIGH, LOW, HIGH), False),
+        ('Drag (not leftward)', 'up'): (path(MID + 40, HIGH), False),
+        ('Drag (not leftward)', 'down'): (path(MID - 40, LOW), False),
+        ('Drag (not leftward)', 'low-high-low'): (path(LOW, HIGH, LOW), False),
+        ('Drag (not leftward)', 'high-low-high'): (path(HIGH, LOW, HIGH), False),
         ('Click high and hold', 'then drag down a bit'): (path(HIGH, HIGH + 25, dx=1), True),
         ('Drag right', 'high (upper third)'): (horizontal(HIGH, 60), False),
         ('Drag right', 'middle'): (horizontal(MID, 60), False),
