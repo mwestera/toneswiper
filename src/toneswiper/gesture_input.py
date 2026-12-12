@@ -6,7 +6,7 @@ import logging
 import time
 
 from PyQt6.QtCore import Qt, QObject, QTimer, QPointF, QVariantAnimation
-from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QGraphicsEllipseItem
+from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
 from PyQt6.QtGui import QPen, QColor, QPainterPath, QBrush
 
 from . import colors, events, gestures, scheme
@@ -20,7 +20,6 @@ class GestureInput(QObject):
     spectrogram_rect() and add_transcription().
     """
 
-    BUTTONS = {Qt.MouseButton.LeftButton: 'left', Qt.MouseButton.RightButton: 'right'}
     COLORS = colors.TRACE_COLORS  # by the scheme's category of the resulting label
     ALPHA = 200
     WIDTH = 4
@@ -31,11 +30,6 @@ class GestureInput(QObject):
         super().__init__(view)
         self.view = view
         self.gesture = None  # the gesture in progress (a dict)
-        self.pending_click = None  # a finished single click, which may yet turn out to start a double-click
-        self.pending_click_timer = QTimer(self)
-        self.pending_click_timer.setSingleShot(True)
-        self.pending_click_timer.setInterval(QApplication.styleHints().mouseDoubleClickInterval())
-        self.pending_click_timer.timeout.connect(self.commit_pending_click)
         self.hold_timer = QTimer(self)  # to update the gesture's color once it counts as held
         self.hold_timer.setSingleShot(True)
         self.hold_timer.setInterval(gestures.HOLD_MS + 10)
@@ -46,44 +40,32 @@ class GestureInput(QObject):
         rect = self.view.spectrogram_rect()
         return rect is not None and rect.contains(scene_pos)
 
-    def press(self, event, double: bool) -> bool:
+    def press(self, event) -> bool:
         """
-        Starts a gesture if the press is on the spectrogram, with a gesture button (returns whether it did).
+        Starts a gesture if the left button is pressed on the spectrogram (returns whether it did).
         A gesture is drawn as a trace (or a dot, if not moving), colored by what it would result in.
         """
         scene_pos = self.view.mapToScene(event.position().toPoint())
-        if event.button() not in self.BUTTONS or not self.on_spectrogram(scene_pos):
+        if event.button() != Qt.MouseButton.LeftButton or not self.on_spectrogram(scene_pos):
             return False
         if focus_item := self.view.scene().focusItem():
             focus_item.clearFocus()  # finishes editing a bubble, if any
-        if self.gesture is not None:  # e.g., the other button pressed during a gesture: cancel that gesture
+        if self.gesture is not None:  # (shouldn't happen)
             self.remove_items(self.gesture)
         rect = self.view.spectrogram_rect()
-        rel_x = (scene_pos.x() - rect.left()) / rect.width()
-        button = self.BUTTONS[event.button()]
-        offset = QPointF(0, 0)  # for drawing: a double-click's trace/dot starts where its first click was
-        if double and self.pending_click is not None and self.pending_click['button'] == button:
-            rel_x = self.pending_click['rel_x']  # where the double-click started
-            offset = self.pending_click['anchor'] - scene_pos  # (differs if the view scrolled in between)
-            self.pending_click_timer.stop()
-            self.remove_items(self.pending_click)
-            self.pending_click = None
-        else:
-            self.commit_pending_click()
 
-        anchor = scene_pos + offset
         trace = QGraphicsPathItem()
-        trace.setPath(QPainterPath(anchor))
+        trace.setPath(QPainterPath(scene_pos))
         r = self.DOT_RADIUS
-        dot = QGraphicsEllipseItem(anchor.x() - r, anchor.y() - r, 2 * r, 2 * r)
+        dot = QGraphicsEllipseItem(scene_pos.x() - r, scene_pos.y() - r, 2 * r, 2 * r)
         dot.setPen(QPen(Qt.PenStyle.NoPen))
         for item in (trace, dot):
             item.setZValue(3)
             self.view.scene().addItem(item)
 
-        self.gesture = {'rel_x': rel_x, 'button': button, 'double': double, 'origin': event.position(),
+        self.gesture = {'rel_x': (scene_pos.x() - rect.left()) / rect.width(), 'origin': event.position(),
                         'pressed_at': time.monotonic(), 'moved_at': None, 'points': [self.point(event)],
-                        'trace': trace, 'dot': dot, 'anchor': anchor, 'offset': offset}
+                        'trace': trace, 'dot': dot}
         self.update_color(self.gesture)
         self.hold_timer.start()
         event.accept()
@@ -108,32 +90,23 @@ class GestureInput(QObject):
             gesture['moved_at'] = time.monotonic()
             gesture['dot'].hide()
         trace = gesture['trace'].path()
-        trace.lineTo(self.view.mapToScene(event.position().toPoint()) + gesture['offset'])
+        trace.lineTo(self.view.mapToScene(event.position().toPoint()))
         gesture['trace'].setPath(trace)
         self.update_color(gesture)
         return True
 
     def release(self, event) -> bool:
         """
-        Completes the gesture in progress, if any and if it's this button's (returns whether it did).
-        A single click waits for a possible second click (double-click) before it is turned into an annotation.
+        Completes the gesture in progress, if any (returns whether there was one).
         """
-        if self.gesture is None or self.BUTTONS.get(event.button()) != self.gesture['button']:
+        if self.gesture is None or event.button() != Qt.MouseButton.LeftButton:
             return False
         gesture, self.gesture = self.gesture, None
         self.hold_timer.stop()
         gesture['points'].append(self.point(event))
-        rect = self.view.spectrogram_rect()
-        end_x = self.view.mapToScene(event.position().toPoint()).x() + gesture['offset'].x()
-        end_x = min(max(end_x, rect.left()), rect.right())
-        gesture['end_rel_x'] = (end_x - rect.left()) / rect.width()
         gesture['held'] = self.is_held(gesture)
         gesture['modifiers'] = event.modifiers()
-        if gesture['moved_at'] is None and not gesture['double'] and not gesture['held']:
-            self.pending_click = gesture
-            self.pending_click_timer.start()
-        else:
-            self.finish(gesture)
+        self.finish(gesture)
         return True
 
     def is_held(self, gesture: dict) -> bool:
@@ -145,8 +118,7 @@ class GestureInput(QObject):
         The symbols and label that a (possibly unfinished) gesture results in, or None.
         """
         held = gesture['held'] if 'held' in gesture else self.is_held(gesture)
-        symbols = gestures.gesture_symbols(gesture['points'], self.view.spectrogram_rect().height(),
-                                           gesture['double'], held, gesture['button'])
+        symbols = gestures.gesture_symbols(gesture['points'], self.view.spectrogram_rect().height(), held)
         if symbols is None:
             return None
         modifiers = gesture.get('modifiers', Qt.KeyboardModifier.NoModifier)
@@ -169,17 +141,10 @@ class GestureInput(QObject):
         gesture['trace'].setPen(pen)
         gesture['dot'].setBrush(QBrush(color))
 
-    def commit_pending_click(self):
-        if self.pending_click is not None:
-            gesture, self.pending_click = self.pending_click, None
-            self.finish(gesture)
-
     def cancel(self):
-        for gesture in (self.gesture, self.pending_click):
-            if gesture is not None:
-                self.remove_items(gesture)
-        self.gesture = self.pending_click = None
-        self.pending_click_timer.stop()
+        if self.gesture is not None:
+            self.remove_items(self.gesture)
+        self.gesture = None
         self.hold_timer.stop()
 
     def remove_items(self, gesture: dict):
@@ -214,11 +179,7 @@ class GestureInput(QObject):
         result = self.label(gesture)
         if result is None:
             logger.warning('Not a valid gesture (see the help, F1).')
-            events.log('invalid_gesture', button=gesture['button'], double=gesture['double'], held=gesture['held'],
-                       path=[(round(x), round(y)) for x, y in gesture['points']])
+            events.log('invalid_gesture', held=gesture['held'], path=[(round(x), round(y)) for x, y in gesture['points']])
             return
         symbols, label = result
-        parts = label.split()  # H*L H%: the boundary where the drag ends
-        placements = [(part, gesture['end_rel_x'] if len(parts) > 1 and scheme.current.category(part) == 'right_boundary'
-                       else gesture['rel_x']) for part in parts]
-        self.view.add_transcription(placements, label, symbols, method='gesture')
+        self.view.add_transcription([(part, gesture['rel_x']) for part in label.split()], label, symbols, method='gesture')

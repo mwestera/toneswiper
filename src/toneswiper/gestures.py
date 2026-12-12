@@ -1,24 +1,24 @@
 """
-Mouse gestures on the spectrogram, as an alternative to the hotkeys. Only these (no combining, as with hotkeys):
+Mouse gestures on the spectrogram (left button), as an alternative to the hotkeys. Only these (no combining):
 
-- Left click high/low (upper/lower half): H*/L*.
-- Left drag up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH.
-- Left click high, hold, then drag down a bit: H*!H (vocative chant).
-- Double left click high, or double left click and drag down: %H; low, or drag up: %L.
-- Right click high, or right drag up: H%; low, or drag down: L% (single or double click, the same).
-- Right drag high-low-high: H*L H%.
-- Right drag right (horizontally), or right click and hold in the middle: %.
+- Click high/low (upper/lower half): H*/L*.
+- Drag up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH.
+- Click high, hold, then drag down a bit: H*!H (vocative chant).
+- Drag right, at high/middle/low height: H%/%/L% (right boundaries).
+- Drag left, at high/low height: %H/%L (left boundaries).
 - Ctrl for downstep, Shift for uncertain (as with the hotkeys).
 
 Each gesture results in the symbols of the corresponding hotkeys (see todi.py), hence the same labels.
 The time of the annotation is where the gesture starts (horizontally), regardless of the playback position.
 Free of Qt: points are (x, y) in pixels, y relative to the top of the spectrogram (growing downward).
 """
+import statistics
 
 HOLD_MS = 400  # not moving for this long after pressing counts as holding
 HOLD_RADIUS_PX = 4  # moving less than this doesn't count as moving (for holding)
 MIN_VERTICAL_FRACTION = .1  # of the spectrogram's height: smaller vertical movements don't count as up/down
-MIN_HORIZONTAL_PX = 30  # for a horizontal drag (double-click and drag right)
+MIN_HORIZONTAL_PX = 30  # for a horizontal drag (boundaries)
+HORIZONTAL_RATIO = 2  # a horizontal drag moves at least this much more horizontally than vertically
 CHANT_MAX_FRACTION = .3  # of the spectrogram's height: holding then dragging down further is just H*L
 
 
@@ -56,50 +56,43 @@ def tones(ys: list[float], height: float) -> list[str]:
     return ['L' if directions[0] == 'up' else 'H'] + ['H' if d == 'up' else 'L' for d in directions]
 
 
-def gesture_symbols(points: list[tuple[float, float]], height: float, double: bool, held: bool,
-                    button: str = 'left') -> list[str] | None:
+def level(ys: list[float], height: float) -> str | None:
+    """
+    'H' or 'L' if (most of) the path is in the upper or lower third of the spectrogram, None if in the middle.
+    """
+    y = statistics.median(ys)
+    return 'H' if y < height / 3 else 'L' if y > 2 * height / 3 else None
+
+
+def gesture_symbols(points: list[tuple[float, float]], height: float, held: bool) -> list[str] | None:
     """
     The symbols (as in todi.py, excluding the modifiers '!' and '?') for a gesture, or None if it isn't one.
-    points: the path of the pointer; height: of the spectrogram; double: whether it began with a double-click;
-    held: whether the pointer was held still after pressing; button: 'left' or 'right'.
+    points: the path of the pointer; height: of the spectrogram; held: whether the pointer was held still after
+    pressing.
     """
     xs, ys = [x for x, _ in points], [y for _, y in points]
-    path = ''.join(tones(ys, height))
-    moved = len(path) > 1
-    horizontal = not moved and xs[-1] - xs[0] >= MIN_HORIZONTAL_PX
-    middle = height / 3 <= ys[0] <= 2 * height / 3
+    dx = xs[-1] - xs[0]
+    if abs(dx) >= MIN_HORIZONTAL_PX and abs(dx) >= HORIZONTAL_RATIO * (max(ys) - min(ys)):  # boundaries
+        tone = level(ys, height)
+        if dx > 0:
+            return [tone, '>'] if tone else ['>']  # H%, L%, %
+        return ['<', tone] if tone else None  # %H, %L (no left %)
 
-    if button == 'left' and not double:
-        if held and path == 'HL' and ys[0] < height / 2 and max(ys) - ys[0] < CHANT_MAX_FRACTION * height:
-            return ['H', '\\']  # H*!H
-        if path in ('H', 'L', 'LH', 'HL', 'LHL', 'HLH'):
-            return list(path)
-        return None
-    if button == 'left':  # double: left boundary, the tone where the phrase starts, i.e., moving into it
-        if path in ('H', 'HL') and not horizontal:
-            return ['<', 'H']  # %H
-        if path in ('L', 'LH') and not horizontal:
-            return ['<', 'L']  # %L
-        return None
-    # right button (single or double click alike): right boundary, the tone where the phrase ends
-    if horizontal or (held and middle and not moved):
-        return ['>']  # %
-    if path in ('H', 'L', 'LH', 'HL'):
-        return [path[-1], '>']  # H%, L%: where the phrase ends, i.e., moving towards it
-    if path == 'HLH':
-        return ['H', 'L', 'H', '>']  # H*L H%
+    path = ''.join(tones(ys, height))
+    if held and path == 'HL' and ys[0] < height / 2 and max(ys) - ys[0] < CHANT_MAX_FRACTION * height:
+        return ['H', '\\']  # H*!H
+    if path in ('H', 'L', 'LH', 'HL', 'LHL', 'HLH'):
+        return list(path)
     return None
 
 
 HELP = [  # for the help text: (gesture, [(variant, symbols)]), the labels coming from the scheme in use
-    ('Left click', [('high (upper half)', ['H']), ('low (lower half)', ['L'])]),
-    ('Left drag', [('up', ['L', 'H']), ('down', ['H', 'L']), ('low-high-low', ['L', 'H', 'L']),
-                   ('high-low-high', ['H', 'L', 'H'])]),
-    ('Left click high and hold', [('then drag down a bit', ['H', '\\'])]),
-    ('Double left click', [('high, or drag down', ['<', 'H']), ('low, or drag up', ['<', 'L'])]),
-    ('Right click (single or double)', [('high, or drag up', ['H', '>']), ('low, or drag down', ['L', '>']),
-                                        ('drag high-low-high', ['H', 'L', 'H', '>']),
-                                        ('drag right, or hold in the middle', ['>'])]),
+    ('Click', [('high (upper half)', ['H']), ('low (lower half)', ['L'])]),
+    ('Drag', [('up', ['L', 'H']), ('down', ['H', 'L']), ('low-high-low', ['L', 'H', 'L']),
+              ('high-low-high', ['H', 'L', 'H'])]),
+    ('Click high and hold', [('then drag down a bit', ['H', '\\'])]),
+    ('Drag right', [('high (upper third)', ['H', '>']), ('middle', ['>']), ('low (lower third)', ['L', '>'])]),
+    ('Drag left', [('high', ['<', 'H']), ('low', ['<', 'L'])]),
 ]
 
 

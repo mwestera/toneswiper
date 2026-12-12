@@ -205,11 +205,11 @@ class TranscriptionPanel(QGraphicsView):
         return self.spectrogram.sceneBoundingRect() if self.spectrogram is not None else None
 
     def mousePressEvent(self, event):
-        if not self.gesture_input.press(event, double=False):
+        if not self.gesture_input.press(event):
             super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, event):
-        if not self.gesture_input.press(event, double=True):
+    def mouseDoubleClickEvent(self, event):  # (quick successive clicks: just another click)
+        if not self.gesture_input.press(event):
             super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -220,11 +220,6 @@ class TranscriptionPanel(QGraphicsView):
         if not self.gesture_input.release(event):
             super().mouseReleaseEvent(event)
 
-    def contextMenuEvent(self, event):
-        if self.gesture_input.on_spectrogram(self.mapToScene(event.pos())):
-            event.accept()  # right clicks on the spectrogram are for gestures
-            return
-        super().contextMenuEvent(event)
 
     def tab_to_bubble(self, backward: bool = False):
         """
