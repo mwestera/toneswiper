@@ -376,3 +376,15 @@ def test_delete_bubble_with_right_click(bubble_window, event_log):
     panel.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, panel.viewport().mapToGlobal(pos)))
     assert annotations(w) == []
     assert 'delete_annotation' in actions(event_log)
+
+
+def test_scrolls_only_count_as_users_while_window_is_open(make_window, qtbot):
+    w = make_window()
+    w.show()
+    qtbot.waitExposed(w)
+    panel = w.transcription_panel
+    panel.scrollContentsBy(-90, 0)  # as by the user: seeks (90 px = 0.5 s)
+    assert w.audioplayer.position_ms() == pytest.approx(500, abs=20)
+    w.close()  # closes the audio player too
+    panel.scrollContentsBy(-90, 0)  # e.g., by Qt while the window is being destroyed: no seeking (nor errors)
+    panel.centerOn(QPointF(100, 0))

@@ -71,6 +71,16 @@ class TranscriptionPanel(QGraphicsView):
         # To override scrolling behavior:
         self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
         self._is_scrolling_from_code = False
+        self.closing = False  # see shutdown()
+
+    def shutdown(self):
+        """
+        To be called when closing: stops updating, rendering ahead, and treating scrolls as the user's.
+        """
+        self.closing = True
+        self.timer.stop()
+        self.gesture_input.cancel()
+        self.spectrogram_images.shutdown()
 
     def width_for(self, duration_ms: float) -> int:
         return int(duration_ms * (self.PX_PER_S / 1000))
@@ -139,18 +149,25 @@ class TranscriptionPanel(QGraphicsView):
             event.ignore()
 
     # Next: a bunch of functions to override scrolling behavior, routing it through the audioplayer and self.refresh.
+    def is_user_scrolling(self) -> bool:
+        """
+        Whether a scroll comes from the user (to be routed through the audio player), rather than from code or from
+        Qt itself (e.g., while the window is being closed or destroyed).
+        """
+        return not self._is_scrolling_from_code and not self.closing and self.isVisible()
+
     def centerOn(self, pos):
-        if self._is_scrolling_from_code:
-            super().centerOn(pos)
-        else:
+        if self.is_user_scrolling():
             self.manualCenterOn(pos)
+        else:
+            super().centerOn(pos)
 
     def scrollContentsBy(self, dx, dy):
-        if self._is_scrolling_from_code:
+        if self.is_user_scrolling():
+            self.manualScrollContentsBy(dx, dy)
+        else:
             super().scrollContentsBy(dx, dy)
             self.viewport().update()
-        else:
-            self.manualScrollContentsBy(dx, dy)
 
     def manualCenterOn(self, pos):
         self.audioplayer.scrub()

@@ -391,8 +391,7 @@ class ToneSwiperWindow(QMainWindow):
         Upon closing the window, current transcription bubbles are stored in memory,
         and all transcriptions in memory are then saved either as a textgrid, or as json.
         """
-        self.transcription_panel.timer.stop()
-        self.transcription_panel.spectrogram_images.shutdown()
+        self.transcription_panel.shutdown()
         self.autosave_timer.stop()
         self.audioplayer.pause()
         self.store_settings()
