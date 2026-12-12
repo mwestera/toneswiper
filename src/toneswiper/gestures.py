@@ -19,6 +19,7 @@ HOLD_RADIUS_PX = 4  # moving less than this doesn't count as moving (for holding
 MIN_VERTICAL_FRACTION = .1  # of the spectrogram's height: smaller vertical movements don't count as up/down
 MIN_HORIZONTAL_PX = 30  # for a horizontal drag (boundaries)
 HORIZONTAL_RATIO = 2  # a horizontal drag moves at least this much more horizontally than vertically
+ZIGZAG_FRACTION = .05  # of the spectrogram's height: a horizontal drag may not go up and down by more than this
 CHANT_MAX_FRACTION = .3  # of the spectrogram's height: holding then dragging down further is just H*L
 
 
@@ -73,6 +74,8 @@ def gesture_symbols(points: list[tuple[float, float]], height: float, held: bool
     xs, ys = [x for x, _ in points], [y for _, y in points]
     dx = xs[-1] - xs[0]
     if abs(dx) >= MIN_HORIZONTAL_PX and abs(dx) >= HORIZONTAL_RATIO * (max(ys) - min(ys)):  # boundaries
+        if len(vertical_directions(ys, ZIGZAG_FRACTION * height)) > 1:  # a squiggle, not a straight(ish) line
+            return None
         tone = level(ys, height)
         if dx > 0:
             return [tone, '>'] if tone else ['>']  # H%, L%, %

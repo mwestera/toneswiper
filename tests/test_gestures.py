@@ -59,6 +59,16 @@ def test_not_gestures(points):
     assert symbols is None or symbols == ['H']  # (...so it's just a click, H*)
 
 
+@pytest.mark.parametrize('amplitude', [15, 30])
+def test_squiggle_is_not_a_boundary(amplitude):
+    squiggle = [(500 + 10 * i, MID + (-1) ** i * amplitude / 2) for i in range(20)]  # rightwards, zigzagging
+    assert gestures.gesture_symbols(squiggle, H, False) is None
+
+
+def test_sloping_boundary_drag():
+    assert label([(500 + 10 * i, HIGH - 10 + 2 * i) for i in range(10)]) == 'H%'  # 18 px down over 90 px
+
+
 def test_diagonal_drag_is_vertical():
     points = [(500 + i * 4, HIGH + i * 10) for i in range(11)]  # 40 px right, 100 px down
     assert label(points) == 'H*L'
