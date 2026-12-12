@@ -1,3 +1,4 @@
+import os
 import sys
 
 import pytest
@@ -57,3 +58,18 @@ def test_file_after_option_is_not_its_value(make_audio, monkeypatch):
     assert parsed.file == [a, b] and parsed.textgrid == 'ToDI' and parsed.measure == 'measurements'
     parsed = parse(monkeypatch, '-m', a)  # a single file, which argparse alone would have taken as the folder
     assert parsed.file == [a] and parsed.measure == 'measurements'
+
+
+def test_unwritable_json(make_audio, tmp_path, monkeypatch):
+    with pytest.raises(SystemExit):
+        parse(monkeypatch, make_audio(), '--json', str(tmp_path / 'missing_folder' / 'out.json'))
+    if os.geteuid() != 0:  # (root can write anywhere)
+        read_only = tmp_path / 'read_only'
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        try:
+            with pytest.raises(SystemExit):
+                parse(monkeypatch, make_audio(), '--json', str(read_only / 'out.json'))
+        finally:
+            read_only.chmod(0o700)
+    parse(monkeypatch, make_audio(), '--json', str(tmp_path / 'out.json'))  # fine

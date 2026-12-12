@@ -13,6 +13,11 @@
 - Faster switching to the next/previous file: their spectrograms are rendered ahead, in the background.
 - Fix: no more error messages when closing the window (Qt's own scrolls during closing were taken for the user's).
 - F1 shows and hides the help; Escape also hides it.
+- Fix: saving to an existing JSON file no longer drops the annotations of audio files not opened in the session; annotations in it are also found when running from another folder.
+- If saving fails (e.g., no permission, disk full), the app no longer quits: autosave tries again later, and when closing you can retry, cancel, or close without saving.
+- When closing with annotations but no save target, you're asked whether to save them.
+- Clear messages instead of crashes for unreadable JSON/TextGrid files, or a tier that isn't a point tier; save locations are checked at startup.
+- Warnings (e.g., an invalid key sequence or gesture) are also shown in the window's status bar.
 - Undo/redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) of any change to the annotations, per audio file; previously Ctrl+Z only removed the most recent annotation.
 - Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
 

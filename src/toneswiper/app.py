@@ -8,7 +8,7 @@ import signal
 from PyQt6.QtCore import QTimer, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
 
-from . import ui_helpers, cli, events, desktop
+from . import ui_helpers, cli, events, desktop, io
 from .window import ToneSwiperWindow
 
 logger = logging.getLogger('toneswiper')
@@ -25,8 +25,8 @@ def main():
     events.setup(enabled=args.measure is not None, arguments=vars(args), log_dir=args.measure)
 
     if not (args.json or args.textgrid):
-        logger.warning('Annotations will only be printed here on exit, not saved; use --json or --textgrid, '
-                       'or choose a save target via the ⚙ button in the app.')
+        logger.warning('No save target chosen (--json or --textgrid); you can still choose one via the ⚙ button, '
+                       'and will be asked when closing.')
 
     app = QApplication(sys.argv)
     app.setStyle('fusion')
@@ -37,7 +37,11 @@ def main():
 
     qInstallMessageHandler(ui_helpers.custom_message_handler)
 
-    window = ToneSwiperWindow(args.file, save_as_textgrids=args.textgrid, save_as_json=args.json)
+    try:
+        window = ToneSwiperWindow(args.file, save_as_textgrids=args.textgrid, save_as_json=args.json)
+    except io.AnnotationFileError as e:
+        logger.error(f'error: {e}')
+        return 1
 
     sys.excepthook = ui_helpers.exception_hook
 

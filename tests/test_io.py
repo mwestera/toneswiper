@@ -92,3 +92,34 @@ def test_json2textgrid_missing_audio(tmp_path, monkeypatch):
     json_path.write_text(json.dumps({'nonexistent.wav': []}))
     with pytest.raises(SystemExit, match='not found'):
         convert(monkeypatch, str(json_path))
+
+
+def test_load_errors(tmp_path):
+    bad_json = tmp_path / 'bad.json'
+    bad_json.write_text('{"a.wav": [[1, "H*"]')
+    with pytest.raises(io.AnnotationFileError, match='not a valid JSON'):
+        io.load_from_json(str(bad_json))
+    other_json = tmp_path / 'other.json'
+    other_json.write_text('[1, 2, 3]')
+    with pytest.raises(io.AnnotationFileError, match='does not contain ToneSwiper annotations'):
+        io.load_from_json(str(other_json))
+
+
+def test_interval_tier_is_refused(make_audio):
+    a = make_audio()
+    textgrid = tgt.core.TextGrid()
+    textgrid.add_tier(tgt.core.IntervalTier(0, 1, 'ToDI', [tgt.core.Interval(0, 1, 'x')]))
+    tgt.write_to_file(textgrid, io.textgrid_path_for(a), format='long')
+    with pytest.raises(io.AnnotationFileError, match='not a point tier'):
+        io.load_from_textgrids([a], 'ToDI')
+
+
+def test_match_json_entries(tmp_path, monkeypatch):
+    (tmp_path / 'sub').mkdir()
+    monkeypatch.chdir(tmp_path)
+    data = {'sub/a.wav': [[1, 'H*']], str(tmp_path / 'b.wav'): [[2, 'L*']], 'elsewhere/c.wav': [[3, '%']],
+            'd.wav': [[4, 'H%']]}
+    transcriptions, unmatched = io.match_json_entries(
+        data, ['sub/a.wav', 'b.wav', '../other/c.wav', 'x.wav'], str(tmp_path / 'annotations.json'))
+    assert transcriptions == [[[1, 'H*']], [[2, 'L*']], [[3, '%']], []]  # same path, absolute path, same name, none
+    assert unmatched == {'d.wav': [[4, 'H%']]}  # to be kept when saving

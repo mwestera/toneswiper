@@ -43,6 +43,24 @@ def _disambiguate_optional_values(argv: list[str], argparser: argparse.ArgumentP
     return result
 
 
+def unwritable(args) -> str | None:
+    """
+    A message if annotations could not be saved where requested (so as to know before annotating), else None.
+    """
+    if args.json:
+        folder = os.path.dirname(os.path.abspath(args.json))
+        if not os.path.isdir(folder):
+            return f'cannot save to {args.json}: folder {folder} does not exist.'
+        if not os.access(folder, os.W_OK) or (os.path.exists(args.json) and not os.access(args.json, os.W_OK)):
+            return f'cannot save to {args.json}: no permission to write there.'
+    if args.textgrid:
+        for file in args.file:
+            folder = os.path.dirname(os.path.abspath(file))
+            if not os.access(folder, os.W_OK):
+                return f'cannot save TextGrid files next to {file}: no permission to write in {folder}.'
+    return None
+
+
 def parse_args() -> argparse.Namespace:
     """
     Defines and applies argparser, does some error handling, and returns the resulting args.
@@ -90,6 +108,8 @@ def parse_args() -> argparse.Namespace:
             scheme.load(args.scheme)
         except Exception as e:  # incl. errors in the scheme's code
             argparser.error(f'invalid scheme: {e}')
+    if problem := unwritable(args):
+        argparser.error(problem)
     stems = [os.path.splitext(file)[0] for file in args.file]
     if args.textgrid and len(set(stems)) < len(stems):
         logger.error('error: with --textgrid, audio files must have distinct names (e.g., not both a.wav and a.mp3), '

@@ -4,6 +4,7 @@ The main window: keyboard controls for playback and ToDI transcription, switchin
 import os
 import json
 import logging
+import threading
 
 from PyQt6.QtCore import Qt, QObject, QEvent, QSettings, QTimer
 from PyQt6.QtGui import QShortcut, QKeySequence
@@ -51,6 +52,23 @@ def scheme_keys() -> tuple[dict, dict]:
     return keys, modifier_keys
 
 
+class StatusBarHandler(logging.Handler):
+    """
+    Shows warnings and errors (from the 'toneswiper' logger) in the window's status bar for a while.
+    """
+    def __init__(self, status_bar):
+        super().__init__(logging.WARNING)
+        self.status_bar = status_bar
+
+    def emit(self, record):
+        if threading.current_thread() is not threading.main_thread():  # (Qt widgets only from the GUI thread)
+            return
+        try:
+            self.status_bar.showMessage(record.getMessage(), 8000)
+        except RuntimeError:  # the window is gone (e.g., closed without closeEvent)
+            logger.removeHandler(self)
+
+
 class CurrentlyPressedKeysTracker(QObject):
     def __init__(self, modifier_keys, parent=None):
         super().__init__(parent)
@@ -87,6 +105,12 @@ class ToneSwiperWindow(QMainWindow):
         self.durations_ms = {path: io.audio_duration_ms(path) for path in wavfiles}  # for writing textgrids
         self.save_as_textgrid_tier = save_as_textgrids
         self.save_as_json = save_as_json
+        self.json_other_entries = {}  # annotations in the json file for other audio files: kept when saving
+
+        # Warnings (e.g., invalid key sequences) are shown in the status bar too, not just in the terminal:
+        self.statusBar().showMessage('Press F1 for help.', 10000)
+        self.status_handler = StatusBarHandler(self.statusBar())
+        logger.addHandler(self.status_handler)
 
         # For registering ToDI transcription key sequences
         self.current_key_sequence = []
@@ -99,7 +123,7 @@ class ToneSwiperWindow(QMainWindow):
         self.transcriptions = [[] for _ in self.wavfiles]
         if self.save_as_json and os.path.exists(self.save_as_json):
             from_json = io.load_from_json(self.save_as_json)
-            self.transcriptions = [from_json.get(filename, []) for filename in self.wavfiles]
+            self.transcriptions, self.json_other_entries = io.match_json_entries(from_json, self.wavfiles, self.save_as_json)
         if self.save_as_textgrid_tier:
             from_textgrids = io.load_from_textgrids(self.wavfiles, self.save_as_textgrid_tier)
             self.transcriptions = [from_textgrids.get(wavfile, []) for wavfile in self.wavfiles]
@@ -222,15 +246,38 @@ class ToneSwiperWindow(QMainWindow):
         button.setMenu(menu)
         return button
 
-    def choose_json_target(self):
+    def choose_json_target(self) -> bool:
+        """
+        Lets the user choose a JSON file to save to (keeping any annotations for other audio files in it), and saves.
+        Returns whether saved.
+        """
         path, _ = QFileDialog.getSaveFileName(self, 'Save annotations to JSON file', 'annotations.json', 'JSON (*.json)')
         if not path:
-            return None
-        self.save_as_json, self.save_as_textgrid_tier = path, None
-        self.store_current_transcription()
-        self.write_to_file()
+            return False
+        other_entries = {}
+        if os.path.exists(path):
+            try:
+                _, other_entries = io.match_json_entries(io.load_from_json(path), self.wavfiles, path)
+            except io.AnnotationFileError as e:
+                QMessageBox.warning(self, 'Cannot use this file', str(e))
+                return False
+        self.save_as_json, self.save_as_textgrid_tier, self.json_other_entries = path, None, other_entries
         self.update_filename_label()
         events.log('choose_save_target', json=path)
+        return self.save_now()
+
+    def save_now(self) -> bool:
+        """
+        Saves everything to the chosen target, showing a warning if that fails. Returns whether saved.
+        """
+        self.store_current_transcription()
+        try:
+            self.write_to_file()
+        except OSError as e:
+            QMessageBox.warning(self, 'Could not save', f'Could not save the annotations: {e}')
+            return False
+        self.saved_snapshot = json.dumps(self.transcriptions)
+        return True
 
     def choose_textgrid_target(self):
         tier, ok = QInputDialog.getText(self, 'Save annotations to TextGrid files',
@@ -246,9 +293,8 @@ class ToneSwiperWindow(QMainWindow):
                                 f'--textgrid {tier} to load and edit those annotations.')
             return None
         self.save_as_textgrid_tier, self.save_as_json = tier, None
-        self.store_current_transcription()
-        self.write_to_file()
         self.update_filename_label()
+        self.save_now()
         events.log('choose_save_target', textgrid=tier)
 
     def load_settings(self):
@@ -404,17 +450,22 @@ class ToneSwiperWindow(QMainWindow):
         """
         self.load_sound_by_index((self.current_file_index - 1) % len(self.wavfiles), method='previous')
 
+    ASK_BEFORE_DISCARDING = True  # when closing with annotations, but no save target (off in tests)
+
     def closeEvent(self, event):
         """
-        Upon closing the window, current transcription bubbles are stored in memory,
-        and all transcriptions in memory are then saved either as a textgrid, or as json.
+        Upon closing the window, all annotations are saved (asking the user if that's not possible), then everything
+        is shut down. Closing can be cancelled by the user.
         """
+        self.audioplayer.pause()
+        if not self.save():
+            event.ignore()
+            return
         self.transcription_panel.shutdown()
         self.autosave_timer.stop()
-        self.audioplayer.pause()
         self.store_settings()
-        self.save()
         self.audioplayer.close()
+        logger.removeHandler(self.status_handler)
         event.accept()
 
     def store_current_transcription(self):
@@ -436,8 +487,13 @@ class ToneSwiperWindow(QMainWindow):
             return
         self.store_current_transcription()
         snapshot = json.dumps(self.transcriptions)
-        if snapshot != self.saved_snapshot and self.write_to_file():
-            self.saved_snapshot = snapshot
+        if snapshot == self.saved_snapshot:
+            return
+        try:
+            if self.write_to_file():
+                self.saved_snapshot = snapshot
+        except OSError as e:  # tried again next time
+            logger.error(f'Could not save the annotations: {e}')
 
     def write_to_file(self) -> bool:
         """
@@ -456,13 +512,41 @@ class ToneSwiperWindow(QMainWindow):
         return True
 
     def transcriptions_as_dict(self) -> dict:
-        return {str(file): transcription for file, transcription in zip(self.wavfiles, self.transcriptions)}
+        return {**self.json_other_entries,
+                **{str(file): transcription for file, transcription in zip(self.wavfiles, self.transcriptions)}}
 
-    def save(self):
+    def save(self) -> bool:
         """
-        Final save upon closing; without a target file, prints json to stdout.
+        Final save, upon closing. If there's no save target, or saving fails, asks the user what to do; if the user
+        chooses to close without saving, the annotations are printed in the terminal (as a last resort).
+        Returns False if the user cancels closing.
         """
         self.store_current_transcription()
-        if not self.write_to_file():
-            io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+        while True:
+            try:
+                if self.write_to_file():
+                    break
+                if not self.ASK_BEFORE_DISCARDING or not any(self.transcriptions):
+                    io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+                    break
+                answer = QMessageBox.question(
+                    self, 'Save annotations?', 'You haven\'t chosen where to save your annotations. Save them to a '
+                    'JSON file?\n\n(If not, they will only be printed in the terminal.)',
+                    QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Save)
+            except OSError as e:
+                answer = QMessageBox.critical(
+                    self, 'Could not save', f'Could not save the annotations: {e}\n\nTry again, or close without '
+                    f'saving (they will then only be printed in the terminal)?',
+                    QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Retry)
+            if answer == QMessageBox.StandardButton.Save:
+                if self.choose_json_target():
+                    break
+            elif answer == QMessageBox.StandardButton.Discard:
+                io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+                break
+            elif answer == QMessageBox.StandardButton.Cancel:
+                return False
         events.log('save', transcriptions=self.transcriptions_as_dict())
+        return True

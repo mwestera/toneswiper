@@ -22,6 +22,12 @@ def make_window(qtbot, fake_audio_stream, monkeypatch, make_audio, tmp_path):
     settings_path = str(tmp_path / 'settings.ini')  # don't touch the user's real settings
     from toneswiper import spectrogram
     monkeypatch.setattr(spectrogram.SpectrogramImages, 'prefetch', lambda *args: None)  # no background processes
+    monkeypatch.setattr(window.ToneSwiperWindow, 'ASK_BEFORE_DISCARDING', False)  # no dialogs when closing
+    # Dialogs would block the tests (e.g., when a test makes saving fail, also for closing at the end of the test):
+    # answered automatically, unless a test sets its own answers.
+    buttons = window.QMessageBox.StandardButton
+    for dialog, answer in [('question', buttons.Discard), ('critical', buttons.Discard), ('warning', buttons.Ok)]:
+        monkeypatch.setattr(window.QMessageBox, dialog, lambda *args, answer=answer: answer)
     monkeypatch.setattr(window, 'QSettings', lambda *args: QSettings(settings_path, QSettings.Format.IniFormat))
 
     def make(seconds=(2, 1), **kwargs):
@@ -513,3 +519,63 @@ def test_cursor_bar_only_over_spectrogram(make_window, qtbot, monkeypatch):
 
     assert cursor_at(100)
     assert not cursor_at(-40)  # in the margin before the start of the audio
+
+
+def test_json_keeps_annotations_of_other_files(make_window, qtbot, tmp_path):
+    json_path = tmp_path / 'out.json'
+    json_path.write_text(json.dumps({'other.wav': [[100, 'H*']]}))
+    w = make_window(save_as_json=str(json_path))
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+    w.close()
+    saved = json.loads(json_path.read_text())
+    assert saved['other.wav'] == [[100, 'H*']] and [label for _, label in saved[w.wavfiles[0]]] == ['H*']
+
+
+def test_failing_autosave_doesnt_crash(make_window, qtbot, tmp_path, monkeypatch):
+    from toneswiper import io
+    w = make_window(save_as_json=str(tmp_path / 'out.json'))
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+
+    def fail(*args, **kwargs):
+        raise OSError('disk full')
+    monkeypatch.setattr(io, 'write_to_json', fail)
+    w.autosave()
+    assert 'Could not save' in w.statusBar().currentMessage()
+
+
+def test_closing_when_saving_fails(make_window, qtbot, tmp_path, monkeypatch, capsys):
+    from toneswiper import io
+    w = make_window(save_as_json=str(tmp_path / 'out.json'))
+    w.show()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+    original_write = io.write_to_json
+
+    def fail_to_file(data, to_file):
+        if to_file is not None:
+            raise OSError('disk full')
+        original_write(data, to_file)
+    monkeypatch.setattr(io, 'write_to_json', fail_to_file)
+    answers = [window.QMessageBox.StandardButton.Cancel, window.QMessageBox.StandardButton.Discard]
+    monkeypatch.setattr(window.QMessageBox, 'critical', lambda *args: answers.pop(0))
+    w.close()
+    assert w.isVisible()  # cancelled
+    w.close()
+    assert not w.isVisible()  # closed without saving: annotations printed as a last resort
+    assert '"H*"' in capsys.readouterr().out
+
+
+def test_asks_before_discarding(make_window, qtbot, monkeypatch):
+    w = make_window()  # no save target
+    w.show()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+    monkeypatch.setattr(window.ToneSwiperWindow, 'ASK_BEFORE_DISCARDING', True)
+    monkeypatch.setattr(window.QMessageBox, 'question', lambda *args: window.QMessageBox.StandardButton.Cancel)
+    w.close()
+    assert w.isVisible()
+    monkeypatch.setattr(window.QMessageBox, 'question', lambda *args: window.QMessageBox.StandardButton.Discard)
+    w.close()
+    assert not w.isVisible()
