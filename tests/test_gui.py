@@ -20,6 +20,8 @@ except ImportError:  # no Qt
 @pytest.fixture
 def make_window(qtbot, fake_audio_stream, monkeypatch, make_audio, tmp_path):
     settings_path = str(tmp_path / 'settings.ini')  # don't touch the user's real settings
+    from toneswiper import spectrogram
+    monkeypatch.setattr(spectrogram.SpectrogramImages, 'prefetch', lambda *args: None)  # no background processes
     monkeypatch.setattr(window, 'QSettings', lambda *args: QSettings(settings_path, QSettings.Format.IniFormat))
 
     def make(**kwargs):

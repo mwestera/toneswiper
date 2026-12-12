@@ -1,87 +1,78 @@
-import functools
+"""
+Spectrogram images for the panel, rendered by spectrogram_render.py: on demand, or ahead of time in a separate process
+(e.g., for the next and previous files), so that switching files is quick. A separate process rather than a thread,
+so that rendering can't hold up the audio (Python threads share one interpreter lock).
+"""
+import collections
+import concurrent.futures
+import logging
+import multiprocessing
 
 from PyQt6.QtWidgets import QGraphicsPixmapItem
 from PyQt6.QtGui import QImage, QPixmap
 
-import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
+from . import spectrogram_render
 
-import parselmouth
-import soundfile
+logger = logging.getLogger('toneswiper')
 
 
-@functools.cache
-def make_image_cached(path, width, height):
-    fig = Figure(figsize=(width / 100, height / 100), dpi=100)
-    canvas = FigureCanvas(fig)
-    ax = fig.add_subplot(111)
-    pitch, spec, xmin, xmax = make_spectrogram_cached(path)
+class SpectrogramImages:
 
-    draw_spectrogram(spec, ax=ax)
-    ax2 = ax.twinx()
-    draw_pitch(pitch, ax=ax2)
+    MAX_CACHED = 6  # images, for files recently shown or rendered ahead (each up to tens of MBs)
 
-    ax.set_xlim(xmin, xmax)
+    def __init__(self):
+        self.cache = collections.OrderedDict()  # (path, width, height) -> QPixmap, least recently used first
+        self.pending = {}  # (path, width, height) -> Future of an RGBA array
+        self.executor = None  # started upon the first prefetch
 
-    rectangle = (0, 0, 1, 1)
-    ax.set_position(rectangle)
-    ax2.set_position(rectangle)
+    def prefetch(self, path: str, width: int, height: int) -> None:
+        """
+        Starts rendering this image in the background, unless it's already there (or on its way).
+        """
+        key = (path, width, height)
+        if key in self.cache or key in self.pending:
+            return
+        try:
+            if self.executor is None:
+                # 'spawn': a fresh process, rather than a fork of this one with its Qt and audio threads
+                self.executor = concurrent.futures.ProcessPoolExecutor(
+                    max_workers=1, mp_context=multiprocessing.get_context('spawn'))
+            self.pending[key] = self.executor.submit(spectrogram_render.render, path, width, height)
+        except Exception as e:  # e.g., processes not available: then it's just rendered when needed
+            logger.debug(f'Cannot render ahead: {e}')
 
-    canvas.draw()
-    width_px, height_px = canvas.get_width_height()
-    image = QImage(canvas.renderer.buffer_rgba(), width_px, height_px, QImage.Format.Format_RGBA8888)
+    def get_item(self, path: str, width: int, height: int) -> QGraphicsPixmapItem:
+        """
+        A graphics item with the image: from the cache, from a background rendering (waiting for it if needed),
+        or rendered now.
+        """
+        key = (path, width, height)
+        if key not in self.cache:
+            array = None
+            future = self.pending.pop(key, None)
+            if future is not None and not future.cancel():  # (cancelled if still queued: quicker to render now)
+                try:
+                    array = future.result()
+                except Exception as e:
+                    logger.debug(f'Rendering ahead failed ({e}); rendering now.')
+            if array is None:
+                array = spectrogram_render.render(path, width, height)
+            height_px, width_px = array.shape[:2]
+            image = QImage(array.data, width_px, height_px, 4 * width_px, QImage.Format.Format_RGBA8888)
+            self.cache[key] = QPixmap.fromImage(image)  # (a copy, so array can go)
+        self.cache.move_to_end(key)
+        while len(self.cache) > self.MAX_CACHED:
+            self.cache.popitem(last=False)
+        return QGraphicsPixmapItem(self.cache[key])
 
-    pixmap = QPixmap.fromImage(image)
-    item = QGraphicsPixmapItem(pixmap)
-    return item
-
-
-@functools.cache
-def make_spectrogram_cached(path):
-    """
-    Wrapper around parselmouth spectrogram and pitch extraction, to be able to
-    cache it (per .wav file path).
-    """
-    # Same decoder as the audio player, so that the spectrogram lines up exactly (e.g., mp3 decoders differ in padding).
-    samples, sample_rate = soundfile.read(path, always_2d=True)
-    snd = parselmouth.Sound(samples.T, sampling_frequency=sample_rate)
-    pitch = snd.to_pitch(None)
-    pre = snd.copy()
-    pre.pre_emphasize()
-    spec = pre.to_spectrogram(window_length=0.05, time_step=0.02, frequency_step=25, maximum_frequency=4000)
-    return pitch, spec, snd.xmin, snd.xmax
-
-
-def draw_spectrogram(spec, ax, dynamic_range=70):
-    """
-    From parselmouth spectrogram to a matplotlib plot.
-    """
-    data = 10 * np.log10(np.maximum(spec.values, 1e-10))
-    vmax = data.max()
-    vmin = vmax - dynamic_range
-
-    # Orange tint on top of the gray spectrogram (drawn as an image rather than a pcolormesh: looks the same, faster)
-    X, Y = spec.x_grid(), spec.y_grid()
-    with np.errstate(divide='ignore'):
-        sg_db = 10 * np.log10(spec.values)
-    ax.imshow(sg_db, origin='lower', aspect='auto', cmap='afmhot', alpha=.5, extent=[X[0], X[-1], Y[0], Y[-1]],
-              vmin=sg_db.max() - dynamic_range, zorder=1, interpolation='nearest')
-    ax.axis(ymin=spec.ymin, ymax=spec.ymax)
-
-    ax.imshow(data, origin='lower', aspect='auto', cmap='gray', extent=[spec.xmin, spec.xmax, 0, spec.ymax], vmin=vmin,
-              vmax=vmax)
-    ax.set_ylabel('Frequency (Hz)')
-
-
-def draw_pitch(pitch, ax):
-    """
-    From parselmouth pitch track to a matplotlib plot.
-    """
-    pitch_values = pitch.selected_array['frequency']
-    pitch_values[pitch_values == 0] = np.nan
-    times = pitch.xs()
-    ax.plot(times, pitch_values, color=(0, 1, 1), linewidth=2)
-    # ax.set_ylim(0, 1000)
-    ax.set_ylabel('Pitch (Hz)')
-
+    def shutdown(self):
+        """
+        Stops rendering ahead (to be called when closing).
+        """
+        if self.executor is not None:
+            processes = list(getattr(self.executor, '_processes', {}).values())  # (private, hence the care)
+            self.executor.shutdown(wait=False, cancel_futures=True)
+            for process in processes:  # don't wait for a rendering in progress (Python would, at exit)
+                process.terminate()
+            self.executor = None
+        self.pending.clear()

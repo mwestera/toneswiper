@@ -26,6 +26,7 @@ class TranscriptionPanel(QGraphicsView):
     PX_PER_S = 180
     PADDING = 30
     SCENE_MARGIN = 80  # beyond the start and end of the audio, so that bubbles there aren't cut off
+    SPECTROGRAM_HEIGHT = 200
 
     PROGRESS_LINE_PEN = QPen(QColor(255, 255, 255, 150), 3)
     TRANSCRIPTION_LINE_PEN = QPen(QColor(100, 255, 255, 150), 3)
@@ -45,7 +46,8 @@ class TranscriptionPanel(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         self.audioplayer = audioplayer
-        self.spectrogram = None
+        self.spectrogram = None  # the graphics item
+        self.spectrogram_images = spectrogram.SpectrogramImages()
 
         # Lines that will be moving:
         self.playback_bar = QGraphicsLineItem()
@@ -70,20 +72,29 @@ class TranscriptionPanel(QGraphicsView):
         self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
         self._is_scrolling_from_code = False
 
+    def width_for(self, duration_ms: float) -> int:
+        return int(duration_ms * (self.PX_PER_S / 1000))
+
+    def prefetch_visualisation(self, path: str, duration_ms: float):
+        """
+        Starts rendering the spectrogram of a file that may be shown next, in the background.
+        """
+        self.spectrogram_images.prefetch(path, self.width_for(duration_ms), self.SPECTROGRAM_HEIGHT)
+
     def load_visualisation_for_audio(self, path: str, duration: float):
         """
         Sets up the scene width according to the duration, and passes the path into parselmouth for a spectrogram.
         Spectrograms are cached.
         """
         self.gesture_input.cancel()
-        width_px = int(duration * (self.PX_PER_S / 1000))
+        width_px = self.width_for(duration)
         self.scene().setSceneRect(-self.SCENE_MARGIN, 0, width_px + 2 * self.SCENE_MARGIN, 400)
         self.text_bubble_scene.timeline_width = width_px
         self.text_bubble_scene.duration_ms = duration
 
         if self.spectrogram is not None:
             self.scene().removeItem(self.spectrogram)
-        self.spectrogram = spectrogram.make_image_cached(path, width_px, 200)
+        self.spectrogram = self.spectrogram_images.get_item(path, width_px, self.SPECTROGRAM_HEIGHT)
         self.spectrogram.setPos(0, 0)
         self.scene().addItem(self.spectrogram)
 

@@ -10,6 +10,7 @@
 - Tab to a bubble that's out of view seeks to it.
 - A double-click's dot/trace is drawn where its first click was (also while the audio scrolls).
 - `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`).
+- Faster switching to the next/previous file: their spectrograms are rendered ahead, in the background.
 - Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
 
 ## 0.4.0 (2026-12-12)

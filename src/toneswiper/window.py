@@ -181,6 +181,11 @@ class ToneSwiperWindow(QMainWindow):
         events.log('load_sound', method=method, path=current_wav_path, duration=duration,
                    framerate=self.audioplayer.sample_rate)
 
+        for neighbor in (idx + 1, idx - 1):  # likely to be shown next
+            path = self.wavfiles[neighbor % n_files]
+            if path != current_wav_path:
+                self.transcription_panel.prefetch_visualisation(path, self.durations_ms[path])
+
     def update_filename_label(self):
         label = f"📁 {self.wavfiles[self.current_file_index]} ({self.current_file_index + 1}/{len(self.wavfiles)})"
         if self.save_as_textgrid_tier:
@@ -387,6 +392,7 @@ class ToneSwiperWindow(QMainWindow):
         and all transcriptions in memory are then saved either as a textgrid, or as json.
         """
         self.transcription_panel.timer.stop()
+        self.transcription_panel.spectrogram_images.shutdown()
         self.autosave_timer.stop()
         self.audioplayer.pause()
         self.store_settings()
