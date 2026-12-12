@@ -11,7 +11,7 @@ from PyQt6.QtGui import QShortcut, QKeySequence, QActionGroup
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 
 from .. import io, events, scheme
-from ..audio import AudioPlayer
+from ..audioplayer import AudioPlayer
 from .panel import TranscriptionPanel
 from .widgets import HelpOverlay
 

@@ -22,7 +22,7 @@ def make_audio(tmp_path):
 
 class FakeStream:
     """
-    Stands in for audio_output.OutputStream (no audio device needed); tests call the audio callback themselves.
+    Stands in for audioplayer's OutputStream (no audio device needed); tests call the audio callback themselves.
     """
     def __init__(self, **kwargs):
         self.closed = False
@@ -43,5 +43,5 @@ class FakeStream:
 
 @pytest.fixture
 def fake_audio_stream(monkeypatch):
-    from toneswiper import audio
-    monkeypatch.setattr(audio, 'open_output_stream', FakeStream)
+    from toneswiper import audioplayer
+    monkeypatch.setattr(audioplayer, 'open_output_stream', FakeStream)
