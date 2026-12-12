@@ -21,7 +21,7 @@ KEY_SYMBOLS = {  # Qt key names (as in Qt.Key) -> symbol
 
 MODIFIER_SYMBOLS = {'!', '?'}
 
-GESTURE_SYMBOLS = {  # mouse gestures on the spectrogram (shapes, see gestures.py) -> symbols, as with the keys
+GESTURE_SYMBOLS = {  # mouse gestures on the spectrogram (shapes, see gui/gestures.py) -> symbols, as with the keys
     'click_high': ['H'],
     'click_low': ['L'],
     'drag_up': ['L', 'H'],

@@ -20,8 +20,8 @@ from PyQt6.QtCore import Qt, QObject, QTimer, QPointF, QVariantAnimation
 from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
 from PyQt6.QtGui import QPen, QColor, QPainterPath, QBrush
 
-from . import events, scheme, todi
-from .gui.textbubbles import TRACE_COLORS
+from .. import events, scheme, todi
+from .textbubbles import TRACE_COLORS
 
 logger = logging.getLogger('toneswiper')
 

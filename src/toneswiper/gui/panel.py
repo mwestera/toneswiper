@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QGraphicsView, QGraphicsLineItem, QMessageBox
 from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QTransform
 
 from .textbubbles import TextBubbleScene, TextBubble, ROW_HEIGHT, ROWS
-from ..gestures import GestureInput
+from .gestures import GestureInput
 from ..history import History
 from .. import events, spectrogram
 from . import widgets

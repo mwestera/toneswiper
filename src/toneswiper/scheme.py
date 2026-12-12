@@ -2,7 +2,7 @@
 The annotation scheme in use: todi.py by default, or another Python file defining the same names (--scheme), e.g.,
 for another ToBI-like system. Code uses scheme.current.<name>, so that the choice can be made at startup.
 
-Optionally, a scheme defines GESTURE_SYMBOLS (mouse gesture shapes -> symbols, see gestures.py); otherwise it gets
+Optionally, a scheme defines GESTURE_SYMBOLS (mouse gesture shapes -> symbols, see gui/gestures.py); otherwise it gets
 ToDI's, which make sense for a scheme with the same symbols ('H', 'L', '<', '>', '\\').
 """
 import importlib.util

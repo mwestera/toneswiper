@@ -9,7 +9,8 @@ import traceback
 from PyQt6.QtCore import Qt, QObject, QEvent
 from PyQt6.QtWidgets import QApplication, QScrollBar, QStyleOptionSlider, QStyle, QWidget, QVBoxLayout, QLabel
 
-from .. import scheme, events, gestures
+from .. import scheme, events
+from . import gestures
 
 logger = logging.getLogger('toneswiper')
 

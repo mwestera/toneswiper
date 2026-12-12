@@ -12,7 +12,8 @@ try:
     from PyQt6.QtCore import Qt, QSettings, QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
     from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
-    from toneswiper import events, gestures
+    from toneswiper import events
+    from toneswiper.gui import gestures
     from toneswiper.gui import window
 except ImportError:  # no Qt
     pytest.skip('needs PyQt6', allow_module_level=True)
