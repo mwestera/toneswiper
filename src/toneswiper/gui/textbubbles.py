@@ -1,9 +1,9 @@
 from PyQt6.QtCore import Qt, QPointF, QTimer
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsTextItem
-from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QBrush, QPen, QPolygonF
+from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QBrush, QPen, QPolygonF, QColor
 import itertools
 
-from . import events, scheme, colors
+from .. import events, scheme
 
 ROW_HEIGHT = 50
 ROWS = 4  # below the spectrogram, for bubbles that would overlap
@@ -12,7 +12,21 @@ ARROW_HEIGHT = 3
 
 _bubble_ids = itertools.count()
 
-BACKGROUND_COLORS = colors.BUBBLE_COLORS  # by the scheme's category of the label
+# Color coding by the category of a label (scheme.current.category): based on IBM's colorblind-safe palette (and distinct from the teal pitch
+# track), lightened for gesture traces on the dark spectrogram, and mixed with light gray for the bubbles.
+TRACE_COLORS = {
+    'accent': QColor(255, 222, 40),  # yellow
+    'left_boundary': QColor(255, 95, 175),  # magenta
+    'right_boundary': QColor(120, 160, 255),  # blue
+    None: QColor(190, 190, 190),  # not a valid gesture
+}
+BUBBLE_COLORS = {
+    'accent': QColor(235, 217, 133),
+    'left_boundary': QColor(221, 148, 184),
+    'right_boundary': QColor(173, 190, 235),
+    None: QColor(210, 210, 210),  # e.g., free text
+}
+BACKGROUND_COLORS = BUBBLE_COLORS  # by the scheme's category of the label
 
 
 class TextBubble(QGraphicsTextItem):

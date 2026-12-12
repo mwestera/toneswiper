@@ -23,7 +23,7 @@
 - Clear messages instead of crashes for unreadable JSON/TextGrid files, or a tier that isn't a point tier; save locations are checked at startup.
 - Warnings (e.g., an invalid key sequence or gesture) are also shown in the window's status bar.
 - Undo/redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) of any change to the annotations, per audio file; previously Ctrl+Z only removed the most recent annotation.
-- Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
+- Code: GUI modules in `gui/`; gesture recognition and input together in `gestures.py`, spectrogram rendering and images in `spectrogram.py`, app icon in `app.py`; `spectogram` renamed `spectrogram`; more tests; CI workflow.
 
 ## 0.4.0 (2026-12-12)
 

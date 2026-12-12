@@ -3,22 +3,23 @@ import time
 import numpy as np
 import pytest
 
-from toneswiper import spectrogram_render
+from toneswiper import spectrogram
 
 
 def test_render(make_audio):
-    image = spectrogram_render.render(make_audio(seconds=2, channels=2), width=360, height=200)
+    image = spectrogram.render(make_audio(seconds=2, channels=2), width=360, height=200)
     assert image.shape == (200, 360, 4) and image.dtype == np.uint8
     assert image[..., :3].std() > 0  # not blank
 
 
 try:
-    from toneswiper import spectrogram
-except ImportError:  # no Qt
-    spectrogram = None
+    from PyQt6 import QtGui
+    has_qt = QtGui is not None  # (needed by SpectrogramImages)
+except ImportError:
+    has_qt = False
 
 
-@pytest.mark.skipif(spectrogram is None, reason='needs PyQt6')
+@pytest.mark.skipif(not has_qt, reason='needs PyQt6')
 def test_prefetched_image_is_used(qapp, make_audio, monkeypatch):
     path = make_audio(seconds=2)
     images = spectrogram.SpectrogramImages()
@@ -28,7 +29,7 @@ def test_prefetched_image_is_used(qapp, make_audio, monkeypatch):
 
         def no_rendering_here(*args):
             raise AssertionError('should have used the prefetched image')
-        monkeypatch.setattr(spectrogram.spectrogram_render, 'render', no_rendering_here)
+        monkeypatch.setattr(spectrogram, 'render', no_rendering_here)
         images.get_item(path, 360, 200)
         images.get_item(path, 360, 200)  # now from the cache
         assert list(images.cache) == [(path, 360, 200)]
@@ -36,7 +37,7 @@ def test_prefetched_image_is_used(qapp, make_audio, monkeypatch):
         images.shutdown()
 
 
-@pytest.mark.skipif(spectrogram is None, reason='needs PyQt6')
+@pytest.mark.skipif(not has_qt, reason='needs PyQt6')
 def test_cache_is_limited(qapp, make_audio):
     images = spectrogram.SpectrogramImages()
     images.MAX_CACHED = 2
@@ -46,7 +47,7 @@ def test_cache_is_limited(qapp, make_audio):
     assert [key[0] for key in images.cache] == paths[1:]
 
 
-@pytest.mark.skipif(spectrogram is None, reason='needs PyQt6')
+@pytest.mark.skipif(not has_qt, reason='needs PyQt6')
 def test_shutdown_stops_rendering_ahead(qapp, make_audio):
     images = spectrogram.SpectrogramImages()
     images.prefetch(make_audio(seconds=30), 5400, 200)

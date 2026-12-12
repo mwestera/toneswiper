@@ -1,7 +1,7 @@
 import pytest
 
 try:
-    from toneswiper import desktop
+    from toneswiper import app as desktop  # (the icon and desktop entry are part of app.py)
 except ImportError:  # no Qt
     pytest.skip('needs PyQt6', allow_module_level=True)
 

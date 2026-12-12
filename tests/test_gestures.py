@@ -1,6 +1,8 @@
 import pytest
 
-from toneswiper import gestures, todi
+pytest.importorskip('PyQt6.QtWidgets', exc_type=ImportError)  # (gestures.py also has the Qt input part)
+
+from toneswiper import gestures, todi  # noqa: E402
 
 H = 200  # spectrogram height in px
 HIGH, MID, LOW = 40, 100, 160

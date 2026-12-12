@@ -12,7 +12,8 @@ try:
     from PyQt6.QtCore import Qt, QSettings, QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
     from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
-    from toneswiper import window, events, gesture_input
+    from toneswiper import events, gestures
+    from toneswiper.gui import window
 except ImportError:  # no Qt
     pytest.skip('needs PyQt6', allow_module_level=True)
 
@@ -166,7 +167,7 @@ class Mouse:
     def __init__(self, panel, monkeypatch):
         self.panel = panel
         self.now = 100.0
-        monkeypatch.setattr(gesture_input, "time", SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(gestures, "time", SimpleNamespace(monotonic=lambda: self.now))
         self.x = panel.mapToScene(panel.viewport().rect().center()).x()  # somewhere in view
 
     def event(self, kind, y, dx=0, modifiers=Qt.KeyboardModifier.NoModifier, button=Qt.MouseButton.LeftButton):
@@ -256,7 +257,7 @@ def test_gesture_traces_are_colored_and_fade(mouse_window, qtbot):
 
 
 def test_bubble_colors(make_window, qtbot):
-    from toneswiper.textbubbles import BACKGROUND_COLORS
+    from toneswiper.gui.textbubbles import BACKGROUND_COLORS
     w = make_window()
     w.audioplayer.set_position(w.audioplayer.sample_rate)
     press_together(qtbot, w, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Right)  # H*L L%: two bubbles
@@ -491,7 +492,7 @@ def test_help_opens_and_closes(make_window, qtbot):
 
 
 def test_cursor_bar_only_over_spectrogram(make_window, qtbot, monkeypatch):
-    from toneswiper import panel as panel_module
+    from toneswiper.gui import panel as panel_module
     w = make_window()
     w.show()
     qtbot.waitExposed(w)

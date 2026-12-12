@@ -8,11 +8,10 @@ from PyQt6.QtWidgets import QGraphicsView, QGraphicsLineItem, QMessageBox
 from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QTransform
 
 from .textbubbles import TextBubbleScene, TextBubble, ROW_HEIGHT, ROWS
-from .gesture_input import GestureInput
-from .history import History
-from . import ui_helpers
-from . import events
-from . import spectrogram
+from ..gestures import GestureInput
+from ..history import History
+from .. import events, spectrogram
+from . import widgets
 
 logger = logging.getLogger('toneswiper')
 
@@ -87,7 +86,7 @@ class TranscriptionPanel(QGraphicsView):
         scene.annotations_changed = self.record_history
 
         # To override scrolling behavior:
-        self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
+        self.setHorizontalScrollBar(widgets.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
         self._is_scrolling_from_code = False
         self.closing = False  # see shutdown()
 
