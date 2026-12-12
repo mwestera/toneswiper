@@ -33,6 +33,7 @@ def make_window(qtbot, fake_audio_stream, monkeypatch, make_audio, tmp_path):
     def make(seconds=(2, 1), **kwargs):
         files = [make_audio('a.wav', seconds=seconds[0]), make_audio('b.wav', seconds=seconds[1])]
         w = window.ToneSwiperWindow(files, **kwargs)
+        w.resize(1000, 500)  # (spectrogram at its minimum height, 200 px, as assumed by Mouse)
         qtbot.addWidget(w)
         w.audioplayer.pause()
         return w
@@ -564,3 +565,103 @@ def test_asks_before_discarding(make_window, qtbot, monkeypatch):
     monkeypatch.setattr(window.QMessageBox, 'question', lambda *args: window.QMessageBox.StandardButton.Discard)
     w.close()
     assert not w.isVisible()
+
+
+def ctrl_wheel(panel, notches):
+    from PyQt6.QtGui import QWheelEvent
+    from PyQt6.QtCore import QPoint
+    pos = QPointF(panel.viewport().rect().center())
+    event = QWheelEvent(pos, panel.viewport().mapToGlobal(pos), QPoint(0, 0), QPoint(0, 120 * notches),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    panel.wheelEvent(event)
+
+
+def test_zoom(make_window, qtbot):
+    w = make_window()
+    w.show()
+    panel = w.transcription_panel
+    panel.add_transcription([('H*', 0.5)], 'H*', ['H'])
+    [(time_before, _)] = annotations(w)
+    width_before = panel.spectrogram_rect().width()
+    position_before = w.audioplayer.position_ms()
+
+    ctrl_wheel(panel, 3)  # zoom in: 1.25 ** 3
+    assert panel.zoom == pytest.approx(1.25 ** 3)
+    assert panel.spectrogram_rect().width() == pytest.approx(width_before * 1.25 ** 3, abs=1)
+    assert panel.text_bubble_scene.timeline_width == pytest.approx(width_before * 1.25 ** 3, abs=1)
+    [(time_after, _)] = annotations(w)
+    assert time_after == pytest.approx(time_before, abs=5)  # the annotation stays at its time
+    assert w.audioplayer.position_ms() == pytest.approx(position_before, abs=5)  # zooming doesn't seek
+
+    ctrl_wheel(panel, -100)  # zoom out: limited
+    assert panel.zoom == panel.MIN_ZOOM
+
+
+def test_zoom_is_remembered(make_window, qtbot):
+    w = make_window()
+    ctrl_wheel(w.transcription_panel, 2)
+    w.close()
+    w2 = make_window()
+    assert w2.transcription_panel.zoom == pytest.approx(1.25 ** 2)
+    w2.reset_settings()
+    assert w2.transcription_panel.zoom == 1
+
+
+def test_delay_bar_auto_hides_with_gestures(mouse_window, qtbot):
+    w, mouse = mouse_window
+    panel = w.transcription_panel
+    panel.DELAY_BAR_FADE_MS = 10
+    for _ in range(panel.DELAY_BAR_AUTO_HIDE - 1):
+        mouse.gesture(Mouse.HIGH)
+    assert not panel.delay_bar_hidden()
+    mouse.gesture(Mouse.LOW)
+    qtbot.waitUntil(lambda: panel.ghost_bar.opacity() == 0, timeout=1000)  # faded out
+
+    delay = w.audioplayer.GHOST_DELAY_FRAMES
+    qtbot.keyClick(w, Qt.Key.Key_BracketLeft)  # first press: only shows the bar
+    assert not panel.delay_bar_hidden() and w.audioplayer.GHOST_DELAY_FRAMES == delay
+    qtbot.keyClick(w, Qt.Key.Key_BracketLeft)  # then: changes the delay
+    assert w.audioplayer.GHOST_DELAY_FRAMES > delay
+
+    for _ in range(panel.DELAY_BAR_AUTO_HIDE):
+        mouse.gesture(Mouse.HIGH)
+    qtbot.waitUntil(panel.delay_bar_hidden, timeout=1000)
+    press_together(qtbot, w, Qt.Key.Key_Up)  # a keyboard annotation: shown right away
+    assert panel.ghost_bar.opacity() == 1
+
+
+def test_delay_bar_modes(mouse_window, qtbot):
+    w, mouse = mouse_window
+    panel = w.transcription_panel
+    w.set_delay_bar_mode('always')
+    for _ in range(panel.DELAY_BAR_AUTO_HIDE + 1):
+        mouse.gesture(Mouse.HIGH)
+    assert not panel.delay_bar_hidden()
+    w.set_delay_bar_mode('never')
+    assert panel.delay_bar_hidden()
+    delay = w.audioplayer.GHOST_DELAY_FRAMES
+    qtbot.keyClick(w, Qt.Key.Key_BracketLeft)  # changes the delay, still hidden
+    assert w.audioplayer.GHOST_DELAY_FRAMES > delay and panel.delay_bar_hidden()
+
+
+def test_delay_bar_mode_is_remembered(make_window):
+    w = make_window()
+    w.set_delay_bar_mode('never')
+    w.close()
+    w2 = make_window()
+    assert w2.transcription_panel.delay_bar_mode == 'never'
+    assert [a.data() for a in w2.delay_bar_actions.actions() if a.isChecked()] == ['never']
+
+
+def test_spectrogram_height_follows_window(make_window, qtbot):
+    w = make_window()
+    w.show()
+    panel = w.transcription_panel
+    panel.add_transcription([('H*', 0.5)], 'H*', ['H'])
+    assert panel.spectrogram_rect().height() == panel.SPECTROGRAM_HEIGHT  # minimum
+    w.resize(1000, 1000)
+    qtbot.waitUntil(lambda: panel.spectrogram_rect().height() == 300, timeout=1000)  # 30% of the window
+    [bubble] = panel.get_annotations()
+    assert bubble.pos().y() >= 300  # below the spectrogram
+    w.resize(1000, 400)
+    qtbot.waitUntil(lambda: panel.spectrogram_rect().height() == panel.SPECTROGRAM_HEIGHT, timeout=1000)

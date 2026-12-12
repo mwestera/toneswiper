@@ -7,7 +7,7 @@ import logging
 import threading
 
 from PyQt6.QtCore import Qt, QObject, QEvent, QSettings, QTimer
-from PyQt6.QtGui import QShortcut, QKeySequence
+from PyQt6.QtGui import QShortcut, QKeySequence, QActionGroup
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 
 from . import io
@@ -160,6 +160,9 @@ class ToneSwiperWindow(QMainWindow):
         self.load_settings()
         self.transcription_panel = TranscriptionPanel(self.audioplayer)
         layout.addWidget(self.transcription_panel)
+        if self.settings.contains('ZOOM'):
+            self.transcription_panel.set_zoom(self.settings.value('ZOOM', type=float))
+        self.set_delay_bar_mode(self.settings.value('DELAY_BAR', 'auto'), store=False)
 
         self.current_file_index = None
         self.transcription_loaded = False
@@ -242,7 +245,15 @@ class ToneSwiperWindow(QMainWindow):
         menu.addAction('Save to JSON file…', self.choose_json_target)
         menu.addAction('Save to TextGrid files…', self.choose_textgrid_target)
         menu.addSeparator()
-        menu.addAction('Reset playback speed, delay and seek step', self.reset_settings)
+        delay_bar_menu = menu.addMenu('Delay bar (where keyboard annotations go)')
+        self.delay_bar_actions = QActionGroup(self)
+        for mode, text in TranscriptionPanel.DELAY_BAR_MODES.items():
+            action = delay_bar_menu.addAction(text, lambda mode=mode: self.set_delay_bar_mode(mode))
+            action.setCheckable(True)
+            action.setData(mode)
+            self.delay_bar_actions.addAction(action)
+        menu.addSeparator()
+        menu.addAction('Reset playback speed, delay, seek step and zoom', self.reset_settings)
         button.setMenu(menu)
         return button
 
@@ -297,6 +308,16 @@ class ToneSwiperWindow(QMainWindow):
         self.save_now()
         events.log('choose_save_target', textgrid=tier)
 
+    def set_delay_bar_mode(self, mode: str, store: bool = True):
+        if mode not in TranscriptionPanel.DELAY_BAR_MODES:
+            mode = 'auto'
+        self.transcription_panel.set_delay_bar_mode(mode)
+        for action in self.delay_bar_actions.actions():
+            action.setChecked(action.data() == mode)
+        if store:
+            self.settings.setValue('DELAY_BAR', mode)
+            events.log('delay_bar_mode', mode=mode)
+
     def load_settings(self):
         stored = {name: self.settings.value(name, type=float) for name in AudioPlayer.SETTINGS if self.settings.contains(name)}
         self.audioplayer.apply_settings(stored)
@@ -305,10 +326,12 @@ class ToneSwiperWindow(QMainWindow):
     def store_settings(self):
         for name, value in self.audioplayer.get_settings().items():
             self.settings.setValue(name, value)
+        self.settings.setValue('ZOOM', self.transcription_panel.zoom)
         self.settings.sync()
 
     def reset_settings(self):
         self.audioplayer.apply_settings({})
+        self.transcription_panel.set_zoom(1.0)
         self.update_playback_rate_label()
         self.store_settings()
         events.log('reset_settings', **self.playback_settings())
@@ -358,7 +381,7 @@ class ToneSwiperWindow(QMainWindow):
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 self.audioplayer.increase_seek_step() if more else self.audioplayer.decrease_seek_step()
                 events.log('change_seek_step', **self.playback_settings())
-            else:
+            elif not self.transcription_panel.reveal_delay_bar():  # (if it was hidden: only shown, this time)
                 self.audioplayer.increase_ghost_delay() if more else self.audioplayer.decrease_ghost_delay()
                 events.log('change_ghost_delay', **self.playback_settings())
         elif key in Keys.SLOWER | Keys.FASTER:

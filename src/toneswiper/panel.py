@@ -3,11 +3,11 @@ The scrolling panel showing the spectrogram, playback position bars and annotati
 """
 import logging
 
-from PyQt6.QtCore import Qt, QTimer, QPointF
+from PyQt6.QtCore import Qt, QTimer, QPointF, QVariantAnimation
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsLineItem, QMessageBox
-from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor
+from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QTransform
 
-from .textbubbles import TextBubbleScene, TextBubble
+from .textbubbles import TextBubbleScene, TextBubble, ROW_HEIGHT, ROWS
 from .gesture_input import GestureInput
 from .history import History
 from . import ui_helpers
@@ -24,10 +24,16 @@ class TranscriptionPanel(QGraphicsView):
     Overrides scrolling behavior; passes keypresses down to the containing TextBubble objects (when focused).
     """
 
-    PX_PER_S = 180
+    PX_PER_S = 180  # at zoom 1; also the resolution at which spectrograms are rendered
+    MIN_ZOOM, MAX_ZOOM = .25, 8
+    DELAY_BAR_MODES = {'auto': 'Automatic (hide while only using gestures)', 'always': 'Always show', 'never': 'Never show'}
+    DELAY_BAR_AUTO_HIDE = 5  # gesture annotations in a row, after which the delay bar fades out ('auto' mode)
+    DELAY_BAR_FADE_MS = 1000
+    ZOOM_STEP = 1.25  # per notch of the mouse wheel (with Ctrl)
     PADDING = 30
     SCENE_MARGIN = 80  # beyond the start and end of the audio, so that bubbles there aren't cut off
-    SPECTROGRAM_HEIGHT = 200
+    SPECTROGRAM_HEIGHT = 200  # as rendered, and the minimum as shown
+    SPECTROGRAM_FRACTION = .3  # of the window's height, as shown (if more than SPECTROGRAM_HEIGHT)
 
     PROGRESS_LINE_PEN = QPen(QColor(255, 255, 255, 150), 3)
     TRANSCRIPTION_LINE_PEN = QPen(QColor(100, 255, 255, 150), 3)
@@ -48,6 +54,11 @@ class TranscriptionPanel(QGraphicsView):
 
         self.audioplayer = audioplayer
         self.spectrogram = None  # the graphics item
+        self.zoom = 1.0  # horizontal: the spectrogram image is stretched, bubbles are placed accordingly
+        self.spectrogram_height = self.SPECTROGRAM_HEIGHT  # as shown (stretched to it), see resizeEvent
+        self.delay_bar_mode = 'auto'
+        self.gestures_in_a_row = 0  # annotations made by gestures since the last one by keyboard
+        self.delay_bar_fade = None  # animation
         self.spectrogram_images = spectrogram.SpectrogramImages()
 
         # Lines that will be moving:
@@ -88,8 +99,102 @@ class TranscriptionPanel(QGraphicsView):
         self.gesture_input.cancel()
         self.spectrogram_images.shutdown()
 
+    # The delay ('ghost') bar, which shows where keyboard annotations go; with gestures it's not needed.
+    def set_delay_bar_mode(self, mode: str):
+        """
+        'auto': hidden after DELAY_BAR_AUTO_HIDE annotations by gesture in a row, shown again upon keyboard use;
+        'always'; or 'never'.
+        """
+        self.delay_bar_mode = mode
+        if mode == 'never' or (mode == 'auto' and self.gestures_in_a_row >= self.DELAY_BAR_AUTO_HIDE):
+            self.set_delay_bar_opacity(0.0)
+        else:
+            self.set_delay_bar_opacity(1.0)
+
+    def delay_bar_hidden(self) -> bool:
+        return self.ghost_bar.opacity() < 1.0
+
+    def set_delay_bar_opacity(self, opacity: float):
+        if self.delay_bar_fade is not None:
+            self.delay_bar_fade.stop()
+            self.delay_bar_fade = None
+        self.ghost_bar.setOpacity(opacity)
+
+    def note_annotation(self, method: str):
+        """
+        To be called for each annotation added by hotkeys or gesture: hides/shows the delay bar ('auto' mode).
+        """
+        if method == 'gesture':
+            self.gestures_in_a_row += 1
+            if (self.delay_bar_mode == 'auto' and self.gestures_in_a_row >= self.DELAY_BAR_AUTO_HIDE
+                    and not self.delay_bar_hidden()):
+                self.fade_out_delay_bar()
+        else:
+            self.gestures_in_a_row = 0
+            if self.delay_bar_mode == 'auto':
+                self.set_delay_bar_opacity(1.0)
+
+    def reveal_delay_bar(self) -> bool:
+        """
+        For the delay keys: in 'auto' mode, shows the delay bar if it was hidden, and returns True (so that this key
+        press only shows it, without changing the delay).
+        """
+        if self.delay_bar_mode != 'auto' or not self.delay_bar_hidden():
+            return False
+        self.gestures_in_a_row = 0
+        self.set_delay_bar_opacity(1.0)
+        return True
+
+    def fade_out_delay_bar(self):
+        self.delay_bar_fade = QVariantAnimation(self)
+        self.delay_bar_fade.setDuration(self.DELAY_BAR_FADE_MS)
+        self.delay_bar_fade.setStartValue(self.ghost_bar.opacity())
+        self.delay_bar_fade.setEndValue(0.0)
+        self.delay_bar_fade.valueChanged.connect(self.ghost_bar.setOpacity)
+        self.delay_bar_fade.start()
+
     def width_for(self, duration_ms: float) -> int:
+        """
+        Width of the spectrogram image (as rendered, i.e., at zoom 1).
+        """
         return int(duration_ms * (self.PX_PER_S / 1000))
+
+    def set_zoom(self, zoom: float):
+        """
+        Sets the horizontal zoom (clamped to MIN_ZOOM-MAX_ZOOM), re-laying out the current file, if any.
+        """
+        zoom = min(max(zoom, self.MIN_ZOOM), self.MAX_ZOOM)
+        if zoom == self.zoom:
+            return
+        self.zoom = zoom
+        if self.spectrogram is not None:
+            self.layout_scene()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        window = self.window()
+        height = max(self.SPECTROGRAM_HEIGHT, round(self.SPECTROGRAM_FRACTION * window.height())) if window else 0
+        if height and height != self.spectrogram_height:
+            self.spectrogram_height = height
+            if self.spectrogram is not None:
+                self.layout_scene()
+
+    def layout_scene(self):
+        """
+        Lays out the scene for the current zoom and spectrogram height: the scene's size, the spectrogram (the image
+        stretched), the bubbles below it, the bars.
+        """
+        image = self.spectrogram.pixmap()
+        timeline_width = round(image.width() * self.zoom)
+        self.scene().setSceneRect(-self.SCENE_MARGIN, 0, timeline_width + 2 * self.SCENE_MARGIN,
+                                  self.spectrogram_height + ROWS * ROW_HEIGHT)
+        self.text_bubble_scene.timeline_width = timeline_width
+        self.text_bubble_scene.baseline_y = self.spectrogram_height
+        self.spectrogram.setTransform(QTransform.fromScale(timeline_width / image.width(),
+                                                           self.spectrogram_height / image.height()))
+        for bubble in self.get_annotations():
+            bubble.moveToRelativeX()  # (and re-snap, to avoid overlaps at the new scale)
+        self.refresh()
 
     def prefetch_visualisation(self, path: str, duration_ms: float):
         """
@@ -104,15 +209,15 @@ class TranscriptionPanel(QGraphicsView):
         """
         self.gesture_input.cancel()
         width_px = self.width_for(duration)
-        self.scene().setSceneRect(-self.SCENE_MARGIN, 0, width_px + 2 * self.SCENE_MARGIN, 400)
-        self.text_bubble_scene.timeline_width = width_px
         self.text_bubble_scene.duration_ms = duration
 
         if self.spectrogram is not None:
             self.scene().removeItem(self.spectrogram)
         self.spectrogram = self.spectrogram_images.get_item(path, width_px, self.SPECTROGRAM_HEIGHT)
         self.spectrogram.setPos(0, 0)
+        self.spectrogram.setTransformationMode(Qt.TransformationMode.SmoothTransformation)  # (when zoomed)
         self.scene().addItem(self.spectrogram)
+        self.layout_scene()
 
         self.playback_bar.setZValue(1)
         self.ghost_bar.setZValue(1)
@@ -129,7 +234,7 @@ class TranscriptionPanel(QGraphicsView):
         if not self.spectrogram:
             return
 
-        rect = self.spectrogram.boundingRect()
+        rect = self.spectrogram_rect()  # (in the scene, i.e., zoomed)
 
         playback_x = rect.left() + self.frame_to_pix(self.audioplayer.estimate_current_position())
         delayed_x = max(0, playback_x - self.frame_to_pix(self.audioplayer.actual_ghost_delay))
@@ -188,7 +293,13 @@ class TranscriptionPanel(QGraphicsView):
         events.log('seek', method=method, position=self.audioplayer.position_ms())
 
     def wheelEvent(self, event):
-        # if event.modifiers() & Qt.KeyboardModifier.ControlModifier:  # TODO maybe for zoom?
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:  # zoom (also pinching, on some trackpads)
+            self.set_zoom(self.zoom * self.ZOOM_STEP ** (event.angleDelta().y() / 120))
+            events.log('zoom', zoom=self.zoom)
+            if (status_bar := getattr(self.window(), 'statusBar', None)) is not None:
+                status_bar().showMessage(f'Zoom: {self.zoom:.2f} ×', 2000)
+            event.accept()
+            return
         delta = event.angleDelta().y()
         self.manualScrollContentsBy(delta, 0, method='wheel')
         event.accept()
@@ -305,14 +416,14 @@ class TranscriptionPanel(QGraphicsView):
         """
         Converts audio frame to pixel position in the scene.
         """
-        pix_per_frame = self.PX_PER_S / self.audioplayer.sample_rate
+        pix_per_frame = self.PX_PER_S * self.zoom / self.audioplayer.sample_rate
         return int(pos * pix_per_frame)
 
     def pix_to_frame(self, pix):
         """
         Converts pixel position in the scene to audio frame.
         """
-        pix_per_frame = self.PX_PER_S / self.audioplayer.sample_rate
+        pix_per_frame = self.PX_PER_S * self.zoom / self.audioplayer.sample_rate
         return int(pix / pix_per_frame)
 
     def add_transcription(self, placements: list[tuple[str, float]], label: str, keys: list[str], method: str = 'hotkey'):
@@ -321,6 +432,7 @@ class TranscriptionPanel(QGraphicsView):
         label, each at its own relative position (placements: (part, rel_x) pairs; see todi.align).
         """
         bubbles = [bubble for part, rel_x in placements for bubble in self.text_bubble_scene.new_item_relx(rel_x, part)]
+        self.note_annotation(method)
         events.log('add_annotation', method=method, label=label, keys=keys,
                    position=round(placements[0][1] * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles],
                    parts=[bubble.event_fields() for bubble in bubbles])

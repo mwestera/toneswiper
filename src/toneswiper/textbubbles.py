@@ -5,8 +5,8 @@ import itertools
 
 from . import events, scheme, colors
 
-BASELINE_Y = 200
 ROW_HEIGHT = 50
+ROWS = 4  # below the spectrogram, for bubbles that would overlap
 ARROW_WIDTH = 10
 ARROW_HEIGHT = 3
 
@@ -274,9 +274,9 @@ class TextBubble(QGraphicsTextItem):
                     ox2 = ox1 + self.padding + it.boundingRect().width() + self.padding
                     occupied.append((y, ox1, ox2))
 
-            new_y = BASELINE_Y + ROW_HEIGHT
-            for offset in range(0, 4 * ROW_HEIGHT, ROW_HEIGHT):
-                y_try = BASELINE_Y + offset
+            new_y = scene.baseline_y + ROW_HEIGHT
+            for offset in range(0, ROWS * ROW_HEIGHT, ROW_HEIGHT):
+                y_try = scene.baseline_y + offset
                 overlap = False
                 for oy, ox1, ox2 in occupied:
                     if oy == y_try and not (x2 < ox1 or x1 > ox2):
@@ -322,6 +322,7 @@ class TextBubbleScene(QGraphicsScene):
         super().__init__()
         self.item_to_focus_next = [None]
         self.timeline_width = 0  # of the audio in the scene, from x=0 (the scene itself extends a bit beyond it)
+        self.baseline_y = 200  # where bubbles go: below the spectrogram
         self.annotations_changed = None  # optional callback, upon any change by the user (for undo/redo)
 
     def mouseDoubleClickEvent(self, event):
