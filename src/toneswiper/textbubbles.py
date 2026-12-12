@@ -1,9 +1,9 @@
 from PyQt6.QtCore import Qt, QPointF, QTimer
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsTextItem
-from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QColor, QBrush, QPen, QPolygonF
+from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QBrush, QPen, QPolygonF
 import itertools
 
-from . import events
+from . import events, todi, ui_helpers
 
 BASELINE_Y = 200
 ROW_HEIGHT = 50
@@ -11,6 +11,8 @@ ARROW_WIDTH = 10
 ARROW_HEIGHT = 3
 
 _bubble_ids = itertools.count()
+
+BACKGROUND_COLORS = ui_helpers.BUBBLE_COLORS  # by todi.category of the label
 
 
 class TextBubble(QGraphicsTextItem):
@@ -47,7 +49,6 @@ class TextBubble(QGraphicsTextItem):
         font = QFont("Arial", 18)
         self.setFont(font)
         self.setDefaultTextColor(Qt.GlobalColor.black)
-        self.bg_color = QColor(210, 210, 210)
         self.margin = 4
         self.padding = 8
         self.setAcceptHoverEvents(True)
@@ -58,7 +59,7 @@ class TextBubble(QGraphicsTextItem):
         Call whenever the item moves to keep relative_x in sync.
         """
         if self.scene():
-            width = self.scene().sceneRect().width()
+            width = self.scene().timeline_width
             if width > 0:
                 self.relative_x = (self.pos().x() + self.boundingRect().width()/2) / width
 
@@ -67,7 +68,7 @@ class TextBubble(QGraphicsTextItem):
         Place item at its stored relative_x and call snap().
         """
         if self.scene():
-            width = self.scene().sceneRect().width()
+            width = self.scene().timeline_width
             self.setX(self.relative_x * width - self.boundingRect().width()/2)
             self.updateRelativeX()
             if do_snap:
@@ -86,7 +87,7 @@ class TextBubble(QGraphicsTextItem):
         Adds rounded rectangle with little pointer in the top center.
         """
         rect = self.boundingRect().adjusted(self.margin / 2, ARROW_HEIGHT + self.margin / 2, -self.margin / 2, -self.margin / 2)
-        painter.setBrush(QBrush(self.bg_color))
+        painter.setBrush(QBrush(BACKGROUND_COLORS[todi.category(self.toPlainText())]))
         painter.setPen(QPen(Qt.GlobalColor.transparent))
         painter.drawRoundedRect(rect, 6, 6)
 
@@ -242,7 +243,7 @@ class TextBubble(QGraphicsTextItem):
         scene = self.scene()
         if scene:
 
-            self.setX(min(max(0, self.pos().x() + self.boundingRect().width()/2), scene.width()) - self.boundingRect().width()/2)
+            self.setX(min(max(0, self.pos().x() + self.boundingRect().width()/2), scene.timeline_width) - self.boundingRect().width()/2)
             self.updateRelativeX()
 
             x1 = self.pos().x()
@@ -302,6 +303,7 @@ class TextBubbleScene(QGraphicsScene):
     def __init__(self):
         super().__init__()
         self.item_to_focus_next = [None]
+        self.timeline_width = 0  # of the audio in the scene, from x=0 (the scene itself extends a bit beyond it)
 
     def mouseDoubleClickEvent(self, event):
         """
@@ -356,7 +358,7 @@ class TextBubbleScene(QGraphicsScene):
         else:
             event.ignore()
 
-    def handle_tabbing(self, backward: bool = False) -> None:
+    def handle_tabbing(self, backward: bool = False) -> TextBubble | None:
         """
         Meant to overwrite default tab/shift-tab behavior for setting focus to TextBubble objects,
         by being called from e.g. a TabInterceptor.
@@ -377,7 +379,7 @@ class TextBubbleScene(QGraphicsScene):
             key=lambda x: x.scenePos().x()
         )
         if not all_textboxes:
-            return
+            return None
         events.log('tab', backward=backward)
 
         if already_focused_textbox:
@@ -397,6 +399,7 @@ class TextBubbleScene(QGraphicsScene):
                 current_focus_idx = len(all_textboxes) - 1
 
         all_textboxes[current_focus_idx].setFocus()
+        return all_textboxes[current_focus_idx]
 
     def list_all_text_bubbles(self):
         return [item for item in self.items() if isinstance(item, TextBubble)]

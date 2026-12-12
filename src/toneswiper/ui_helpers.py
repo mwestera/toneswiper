@@ -1,6 +1,6 @@
 from PyQt6.QtCore import Qt, QByteArray, QObject, QEvent
 from PyQt6.QtWidgets import QApplication, QWidget, QVBoxLayout, QLabel, QScrollBar, QStyleOptionSlider, QStyle
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtGui import QIcon, QPixmap, QColor
 
 
 import os
@@ -13,6 +13,21 @@ import traceback
 import base64
 
 logger = logging.getLogger('toneswiper')
+
+# Color coding by todi.category of a label: based on IBM's colorblind-safe palette (and distinct from the teal pitch
+# track), lightened for gesture traces on the dark spectrogram, and mixed with light gray for the bubbles.
+TRACE_COLORS = {
+    'accent': QColor(255, 222, 40),  # yellow
+    'left_boundary': QColor(255, 95, 175),  # magenta
+    'right_boundary': QColor(120, 160, 255),  # blue
+    None: QColor(190, 190, 190),  # not a valid gesture
+}
+BUBBLE_COLORS = {
+    'accent': QColor(235, 217, 133),
+    'left_boundary': QColor(221, 148, 184),
+    'right_boundary': QColor(173, 190, 235),
+    None: QColor(210, 210, 210),  # e.g., free text
+}
 
 
 class HelpOverlay(QWidget):
@@ -135,7 +150,6 @@ def install_desktop_entry() -> None:
 
 
 
-# TODO: When tabbing, scroll to selected node.
 
 class TabInterceptor(QObject):
     """

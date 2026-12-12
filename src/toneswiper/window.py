@@ -80,7 +80,7 @@ class ToneSwiperWindow(QMainWindow):
 
         # For registering ToDI transcription key sequences
         self.current_key_sequence = []
-        self.current_key_sequence_time = None
+        self.current_key_times = []  # (symbol, ms) of each non-modifier key press, for placing the annotation
         self.currently_pressed_keys_tracker = CurrentlyPressedKeysTracker()
         QApplication.instance().installEventFilter(self.currently_pressed_keys_tracker)
 
@@ -324,12 +324,13 @@ class ToneSwiperWindow(QMainWindow):
                 if key != modifier_key and event.modifiers() & flag:
                     self.current_key_sequence.append(TODI_KEYS[modifier_key])
             if symbol not in todi.MODIFIER_SYMBOLS:
-                self.current_key_sequence_time = self.audioplayer.frame_to_original_ms(self.audioplayer.estimate_current_position() - self.audioplayer.actual_ghost_delay)
+                time_ms = self.audioplayer.frame_to_original_ms(self.audioplayer.estimate_current_position() - self.audioplayer.actual_ghost_delay)
                 if self.audioplayer.is_playing:
-                    self.current_key_sequence_time += int(self.COYOTE_TIME * self.audioplayer.PLAYBACK_RATE)
+                    time_ms += int(self.COYOTE_TIME * self.audioplayer.PLAYBACK_RATE)
+                self.current_key_times.append((symbol, time_ms))
         else:
             self.current_key_sequence = []
-            self.current_key_sequence_time = None
+            self.current_key_times = []
 
         super().keyPressEvent(event)
 
@@ -344,18 +345,19 @@ class ToneSwiperWindow(QMainWindow):
         if self.currently_pressed_keys_tracker.pressed_keys:  # Sequence not yet completed
             return
 
-        if self.current_key_sequence and self.current_key_sequence_time is not None:
+        if self.current_key_sequence and self.current_key_times:
             try:
                 transcription = todi.transcribe(self.current_key_sequence)
             except ValueError as e:
                 logger.warning(e)
                 events.log('invalid_key_sequence', keys=self.current_key_sequence)
             else:
-                transcription_time = self.current_key_sequence_time / self.audioplayer.duration_ms
-                self.transcription_panel.add_transcription(transcription_time, transcription, self.current_key_sequence)
+                placements = [(part, time_ms / self.audioplayer.duration_ms)
+                              for part, time_ms in todi.align(transcription, self.current_key_times)]
+                self.transcription_panel.add_transcription(placements, transcription, self.current_key_sequence)
 
         self.current_key_sequence = []
-        self.current_key_sequence_time = None
+        self.current_key_times = []  # (symbol, ms) of each non-modifier key press, for placing the annotation
 
 
     def next(self):

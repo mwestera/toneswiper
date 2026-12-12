@@ -73,6 +73,33 @@ def transcribe(symbols: list[str]) -> str:
     return label
 
 
+def category(label: str) -> str | None:
+    """
+    For color-coding: 'left_boundary' (%H, %L, %HL), 'right_boundary' (H%, L%, %) or 'accent' (with '*'), the first
+    that applies to any part of the label (e.g., 'H*L H%' counts as a right boundary); None for anything else.
+    """
+    parts = [part.rstrip('?') for part in label.split()]
+    if any(part.startswith('%') and len(part) > 1 for part in parts):
+        return 'left_boundary'
+    if any(part.endswith('%') for part in parts):
+        return 'right_boundary'
+    if any('*' in part for part in parts):
+        return 'accent'
+    return None
+
+
+def align(label: str, key_times: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """
+    Times for the parts of a label (split on spaces), given the times at which its (non-modifier) keys were pressed:
+    right boundaries at the last tone key (e.g., L% of H*L L% at the ⬇), everything else at the first key (e.g., the
+    starred tone of an accent, H* of H*L at the ⬆).
+    """
+    tone_times = [time for symbol, time in key_times if symbol in 'HL']
+    first = key_times[0][1]
+    last_tone = tone_times[-1] if tone_times else key_times[-1][1]
+    return [(part, last_tone if category(part) == 'right_boundary' else first) for part in label.split()]
+
+
 HELP_HTML = ("<h2>👂 ToDI commands</h2>"
              "<ul>"
              "<li><b>⬅:</b> left boundary (combine with ⬆/⬇ for high/low boundary)."

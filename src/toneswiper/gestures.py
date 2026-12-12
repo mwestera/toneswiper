@@ -1,13 +1,13 @@
 """
 Mouse gestures on the spectrogram, as an alternative to the hotkeys. Only these (no combining, as with hotkeys):
 
-- Click high/low (upper/lower half): H*/L*.
-- Drag up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH.
-- Click high, hold, then drag down a bit: H*!H (vocative chant).
-- Double-click high/low, or double-click and drag up/down: H%/L%.
-- Double-click and drag high-low-high: H*L H%.
-- Double-click and drag right (horizontally), or double-click and hold in the middle: %.
-- Double-click and hold high/low: %H/%L.
+- Left click high/low (upper/lower half): H*/L*.
+- Left drag up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH.
+- Left click high, hold, then drag down a bit: H*!H (vocative chant).
+- Double left click high, or double left click and drag down: %H; low, or drag up: %L.
+- Right click high, or right drag up: H%; low, or drag down: L% (single or double click, the same).
+- Right drag high-low-high: H*L H%.
+- Right drag right (horizontally), or right click and hold in the middle: %.
 - Ctrl for downstep, Shift for uncertain (as with the hotkeys).
 
 Each gesture results in the symbols of the corresponding hotkeys (see todi.py), hence the same labels.
@@ -56,11 +56,12 @@ def tones(ys: list[float], height: float) -> list[str]:
     return ['L' if directions[0] == 'up' else 'H'] + ['H' if d == 'up' else 'L' for d in directions]
 
 
-def gesture_symbols(points: list[tuple[float, float]], height: float, double: bool, held: bool) -> list[str] | None:
+def gesture_symbols(points: list[tuple[float, float]], height: float, double: bool, held: bool,
+                    button: str = 'left') -> list[str] | None:
     """
     The symbols (as in todi.py, excluding the modifiers '!' and '?') for a gesture, or None if it isn't one.
     points: the path of the pointer; height: of the spectrogram; double: whether it began with a double-click;
-    held: whether the pointer was held still after pressing.
+    held: whether the pointer was held still after pressing; button: 'left' or 'right'.
     """
     xs, ys = [x for x, _ in points], [y for _, y in points]
     path = ''.join(tones(ys, height))
@@ -68,20 +69,23 @@ def gesture_symbols(points: list[tuple[float, float]], height: float, double: bo
     horizontal = not moved and xs[-1] - xs[0] >= MIN_HORIZONTAL_PX
     middle = height / 3 <= ys[0] <= 2 * height / 3
 
-    if not double:
+    if button == 'left' and not double:
         if held and path == 'HL' and ys[0] < height / 2 and max(ys) - ys[0] < CHANT_MAX_FRACTION * height:
             return ['H', '\\']  # H*!H
         if path in ('H', 'L', 'LH', 'HL', 'LHL', 'HLH'):
             return list(path)
         return None
-    if held:
-        if moved or horizontal:
-            return None
-        return ['>'] if middle else ['<', path]  # %, %H, %L
-    if horizontal:
+    if button == 'left':  # double: left boundary, the tone where the phrase starts, i.e., moving into it
+        if path in ('H', 'HL') and not horizontal:
+            return ['<', 'H']  # %H
+        if path in ('L', 'LH') and not horizontal:
+            return ['<', 'L']  # %L
+        return None
+    # right button (single or double click alike): right boundary, the tone where the phrase ends
+    if horizontal or (held and middle and not moved):
         return ['>']  # %
     if path in ('H', 'L', 'LH', 'HL'):
-        return [path[-1], '>']  # H%, L%
+        return [path[-1], '>']  # H%, L%: where the phrase ends, i.e., moving towards it
     if path == 'HLH':
         return ['H', 'L', 'H', '>']  # H*L H%
     return None
@@ -90,11 +94,11 @@ def gesture_symbols(points: list[tuple[float, float]], height: float, double: bo
 HELP_HTML = ("<h2>🖱 Mouse gestures on the spectrogram</h2>"
              "<ul>"
              "<li>Annotations are placed where a gesture starts (horizontally)."
-             "<li><b>Click</b> high/low (upper/lower half): H*/L*."
-             "<li><b>Drag</b> up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH."
-             "<li><b>Click high and hold</b>, then drag down a bit: H*!H."
-             "<li><b>Double-click</b> high/low, or double-click and drag up/down: H%/L%; "
-             "double-click and drag high-low-high: H*L H%; double-click and drag right: %."
-             "<li><b>Double-click and hold</b> high/low: %H/%L; in the middle: %."
+             "<li><b>Left click</b> high/low (upper/lower half): H*/L*."
+             "<li><b>Left drag</b> up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH."
+             "<li><b>Left click high and hold</b>, then drag down a bit: H*!H."
+             "<li><b>Double left click</b> high, or drag down: %H; low, or drag up: %L."
+             "<li><b>Right click</b> (single or double) high, or drag up: H%; low, or drag down: L%; "
+             "drag high-low-high: H*L H%; drag right, or hold in the middle: %."
              "<li>Hold <b>Control</b> for downstep, <b>Shift</b> for uncertain."
              "</ul>")

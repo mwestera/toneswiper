@@ -4,9 +4,9 @@ The scrolling panel showing the spectrogram, playback position bars and annotati
 import logging
 import time
 
-from PyQt6.QtCore import Qt, QTimer, QPointF
-from PyQt6.QtWidgets import QApplication, QGraphicsView, QGraphicsLineItem, QGraphicsPathItem, QMessageBox
-from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QPainterPath
+from PyQt6.QtCore import Qt, QTimer, QPointF, QVariantAnimation
+from PyQt6.QtWidgets import QApplication, QGraphicsView, QGraphicsLineItem, QGraphicsPathItem, QGraphicsEllipseItem, QMessageBox
+from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor, QPainterPath, QBrush
 
 from .textbubbles import TextBubbleScene, TextBubble
 from . import ui_helpers
@@ -25,12 +25,17 @@ class TranscriptionPanel(QGraphicsView):
     """
 
     PX_PER_S = 180
-    PADDING = 30  # TODO Not quite what I need... some text bubbles fall off the edge.
+    PADDING = 30
+    SCENE_MARGIN = 80  # beyond the start and end of the audio, so that bubbles there aren't cut off
 
     PROGRESS_LINE_PEN = QPen(QColor(255, 255, 255, 150), 3)
     TRANSCRIPTION_LINE_PEN = QPen(QColor(100, 255, 255, 150), 3)
     CURSOR_LINE_PEN = QPen(QColor(255, 255, 0, 150), 1)
-    GESTURE_PEN = QPen(QColor(255, 255, 0, 200), 3)
+    GESTURE_COLORS = ui_helpers.TRACE_COLORS  # by todi.category of the resulting label
+    GESTURE_ALPHA = 200
+    GESTURE_WIDTH = 4
+    GESTURE_DOT_RADIUS = 6
+    GESTURE_FADE_MS = 1200
 
     REFRESH_TIME = 12
 
@@ -72,10 +77,11 @@ class TranscriptionPanel(QGraphicsView):
         self.pending_click_timer.setSingleShot(True)
         self.pending_click_timer.setInterval(QApplication.styleHints().mouseDoubleClickInterval())
         self.pending_click_timer.timeout.connect(self.commit_pending_click)
-        self.gesture_trail = QGraphicsPathItem()
-        self.gesture_trail.setPen(self.GESTURE_PEN)
-        self.gesture_trail.setZValue(3)
-        scene.addItem(self.gesture_trail)
+        self.hold_timer = QTimer(self)  # to update the gesture's color once it counts as held
+        self.hold_timer.setSingleShot(True)
+        self.hold_timer.setInterval(gestures.HOLD_MS + 10)
+        self.hold_timer.timeout.connect(lambda: self.gesture and self.update_gesture_color(self.gesture))
+        self.fades = []  # running fade-out animations of finished gestures' traces
 
         # To override scrolling behavior:
         self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
@@ -88,7 +94,8 @@ class TranscriptionPanel(QGraphicsView):
         """
         self.cancel_gestures()
         width_px = int(duration * (self.PX_PER_S / 1000))
-        self.scene().setSceneRect(0, 0, width_px, 400)
+        self.scene().setSceneRect(-self.SCENE_MARGIN, 0, width_px + 2 * self.SCENE_MARGIN, 400)
+        self.text_bubble_scene.timeline_width = width_px
         self.text_bubble_scene.duration_ms = duration
 
         if self.spectogram is not None:
@@ -124,9 +131,7 @@ class TranscriptionPanel(QGraphicsView):
         self.centerOn(QPointF(playback_x, 0))
         self._is_scrolling_from_code = False
 
-        global_cursor_pos = QCursor.pos()  # checked AFTER scrolling
-        local_cursor_pos = self.mapFromGlobal(global_cursor_pos)
-        cursor_x = local_cursor_pos.x() - self.mapFromScene(self.sceneRect().left(), 0).x() - self.PADDING
+        cursor_x = self.mapToScene(self.viewport().mapFromGlobal(QCursor.pos())).x()  # checked AFTER scrolling
         self.cursor_bar.setLine(cursor_x, rect.top(), cursor_x, rect.bottom())
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -181,19 +186,29 @@ class TranscriptionPanel(QGraphicsView):
     def spectrogram_rect(self):
         return self.spectogram.sceneBoundingRect() if self.spectogram is not None else None
 
+    GESTURE_BUTTONS = {Qt.MouseButton.LeftButton: 'left', Qt.MouseButton.RightButton: 'right'}
+
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.start_gesture(event, double=False):
+        if event.button() in self.GESTURE_BUTTONS and self.start_gesture(event, double=False):
             return
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.start_gesture(event, double=True):
+        if event.button() in self.GESTURE_BUTTONS and self.start_gesture(event, double=True):
             return
         super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event):
+        rect = self.spectrogram_rect()
+        if rect is not None and rect.contains(self.mapToScene(event.pos())):
+            event.accept()  # right clicks on the spectrogram are for gestures
+            return
+        super().contextMenuEvent(event)
 
     def start_gesture(self, event, double: bool) -> bool:
         """
         Starts a gesture if the press is on the spectrogram (returns whether it did).
+        A gesture is drawn as a trace (or a dot, if not moving), colored by what it would result in.
         """
         scene_pos = self.mapToScene(event.position().toPoint())
         rect = self.spectrogram_rect()
@@ -201,17 +216,31 @@ class TranscriptionPanel(QGraphicsView):
             return False
         if focus_item := self.scene().focusItem():
             focus_item.clearFocus()  # finishes editing a bubble, if any
+        if self.gesture is not None:  # e.g., the other button pressed during a gesture: cancel that gesture
+            self.remove_gesture_items(self.gesture)
         rel_x = (scene_pos.x() - rect.left()) / rect.width()
-        if double and self.pending_click is not None:
+        button = self.GESTURE_BUTTONS[event.button()]
+        if double and self.pending_click is not None and self.pending_click['button'] == button:
             rel_x = self.pending_click['rel_x']  # where the double-click started
             self.pending_click_timer.stop()
+            self.remove_gesture_items(self.pending_click)
             self.pending_click = None
         else:
             self.commit_pending_click()
-        self.gesture = {'rel_x': rel_x, 'double': double, 'origin': event.position(), 'pressed_at': time.monotonic(),
-                        'moved_at': None, 'points': [self.gesture_point(event)]}
-        trail = QPainterPath(scene_pos)
-        self.gesture_trail.setPath(trail)
+
+        trace = QGraphicsPathItem()
+        trace.setPath(QPainterPath(scene_pos))
+        r = self.GESTURE_DOT_RADIUS
+        dot = QGraphicsEllipseItem(scene_pos.x() - r, scene_pos.y() - r, 2 * r, 2 * r)
+        dot.setPen(QPen(Qt.PenStyle.NoPen))
+        for item in (trace, dot):
+            item.setZValue(3)
+            self.scene().addItem(item)
+
+        self.gesture = {'rel_x': rel_x, 'button': button, 'double': double, 'origin': event.position(), 'pressed_at': time.monotonic(),
+                        'moved_at': None, 'points': [self.gesture_point(event)], 'trace': trace, 'dot': dot}
+        self.update_gesture_color(self.gesture)
+        self.hold_timer.start()
         event.accept()
         return True
 
@@ -225,21 +254,26 @@ class TranscriptionPanel(QGraphicsView):
     def mouseMoveEvent(self, event):
         if self.gesture is None:
             return super().mouseMoveEvent(event)
-        self.gesture['points'].append(self.gesture_point(event))
-        if self.gesture['moved_at'] is None and (event.position() - self.gesture['origin']).manhattanLength() > gestures.HOLD_RADIUS_PX:
-            self.gesture['moved_at'] = time.monotonic()
-        trail = self.gesture_trail.path()
-        trail.lineTo(self.mapToScene(event.position().toPoint()))
-        self.gesture_trail.setPath(trail)
+        gesture = self.gesture
+        gesture['points'].append(self.gesture_point(event))
+        if gesture['moved_at'] is None and (event.position() - gesture['origin']).manhattanLength() > gestures.HOLD_RADIUS_PX:
+            gesture['moved_at'] = time.monotonic()
+            gesture['dot'].hide()
+        trace = gesture['trace'].path()
+        trace.lineTo(self.mapToScene(event.position().toPoint()))
+        gesture['trace'].setPath(trace)
+        self.update_gesture_color(gesture)
 
     def mouseReleaseEvent(self, event):
-        if self.gesture is None or event.button() != Qt.MouseButton.LeftButton:
+        if self.gesture is None or self.GESTURE_BUTTONS.get(event.button()) != self.gesture['button']:
             return super().mouseReleaseEvent(event)
         gesture, self.gesture = self.gesture, None
-        self.gesture_trail.setPath(QPainterPath())
+        self.hold_timer.stop()
         gesture['points'].append(self.gesture_point(event))
-        still_until = gesture['moved_at'] or time.monotonic()
-        gesture['held'] = (still_until - gesture['pressed_at']) * 1000 >= gestures.HOLD_MS
+        rect = self.spectrogram_rect()
+        end_x = min(max(self.mapToScene(event.position().toPoint()).x(), rect.left()), rect.right())
+        gesture['end_rel_x'] = (end_x - rect.left()) / rect.width()
+        gesture['held'] = self.is_held(gesture)
         gesture['modifiers'] = event.modifiers()
         if gesture['moved_at'] is None and not gesture['double'] and not gesture['held']:
             self.pending_click = gesture  # wait: may be the first half of a double-click
@@ -247,38 +281,106 @@ class TranscriptionPanel(QGraphicsView):
         else:
             self.finish_gesture(gesture)
 
+    def is_held(self, gesture: dict) -> bool:
+        still_until = gesture['moved_at'] or time.monotonic()
+        return (still_until - gesture['pressed_at']) * 1000 >= gestures.HOLD_MS
+
+    def gesture_label(self, gesture: dict) -> tuple[list[str], str] | None:
+        """
+        The symbols and label that a (possibly unfinished) gesture results in, or None.
+        """
+        held = gesture['held'] if 'held' in gesture else self.is_held(gesture)
+        symbols = gestures.gesture_symbols(gesture['points'], self.spectrogram_rect().height(), gesture['double'], held,
+                                           gesture['button'])
+        if symbols is None:
+            return None
+        modifiers = gesture.get('modifiers', Qt.KeyboardModifier.NoModifier)
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            symbols.append('!')
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            symbols.append('?')
+        try:
+            return symbols, todi.transcribe(symbols)
+        except ValueError:  # shouldn't happen, given gestures.gesture_symbols
+            return None
+
+    def update_gesture_color(self, gesture: dict):
+        result = self.gesture_label(gesture)
+        color = QColor(self.GESTURE_COLORS[todi.category(result[1]) if result else None])
+        color.setAlpha(self.GESTURE_ALPHA)
+        pen = QPen(color, self.GESTURE_WIDTH)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        gesture['trace'].setPen(pen)
+        gesture['dot'].setBrush(QBrush(color))
+
     def commit_pending_click(self):
         if self.pending_click is not None:
             gesture, self.pending_click = self.pending_click, None
             self.finish_gesture(gesture)
 
     def cancel_gestures(self):
+        for gesture in (self.gesture, self.pending_click):
+            if gesture is not None:
+                self.remove_gesture_items(gesture)
         self.gesture = self.pending_click = None
         self.pending_click_timer.stop()
-        self.gesture_trail.setPath(QPainterPath())
+        self.hold_timer.stop()
+
+    def remove_gesture_items(self, gesture: dict):
+        for item in (gesture['trace'], gesture['dot']):
+            if item.scene() is not None:
+                item.scene().removeItem(item)
+
+    def fade_out(self, gesture: dict):
+        """
+        Lets the gesture's trace (or dot) fade out, then removes it.
+        """
+        animation = QVariantAnimation(self)
+        animation.setDuration(self.GESTURE_FADE_MS)
+        animation.setStartValue(1.0)
+        animation.setEndValue(0.0)
+        for item in (gesture['trace'], gesture['dot']):
+            animation.valueChanged.connect(item.setOpacity)
+
+        def finished():
+            self.remove_gesture_items(gesture)
+            self.fades.remove(animation)
+        animation.finished.connect(finished)
+        self.fades.append(animation)
+        animation.start()
 
     def finish_gesture(self, gesture: dict):
         """
         Turns a completed gesture into an annotation (if it corresponds to one).
         """
-        symbols = gestures.gesture_symbols(gesture['points'], self.spectrogram_rect().height(),
-                                           gesture['double'], gesture['held'])
-        if symbols is None:
+        self.update_gesture_color(gesture)
+        self.fade_out(gesture)
+        result = self.gesture_label(gesture)
+        if result is None:
             logger.warning('Not a valid gesture (see the help, F1).')
-            events.log('invalid_gesture', double=gesture['double'], held=gesture['held'],
+            events.log('invalid_gesture', button=gesture['button'], double=gesture['double'], held=gesture['held'],
                        path=[(round(x), round(y)) for x, y in gesture['points']])
             return
-        if gesture['modifiers'] & Qt.KeyboardModifier.ControlModifier:
-            symbols.append('!')
-        if gesture['modifiers'] & Qt.KeyboardModifier.ShiftModifier:
-            symbols.append('?')
-        try:
-            label = todi.transcribe(symbols)
-        except ValueError as e:  # shouldn't happen, given gestures.gesture_symbols
-            logger.warning(f'{e} (gesture)')
-            return
-        self.add_transcription(gesture['rel_x'], label, symbols, method='gesture')
+        symbols, label = result
+        parts = label.split()  # H*L H%: the boundary where the drag ends
+        placements = [(part, gesture['end_rel_x'] if len(parts) > 1 and todi.category(part) == 'right_boundary'
+                       else gesture['rel_x']) for part in parts]
+        self.add_transcription(placements, label, symbols, method='gesture')
     # End of gesture functions
+
+    def tab_to_bubble(self, backward: bool = False):
+        """
+        Focuses the next/previous bubble (see TextBubbleScene.handle_tabbing); if it's out of view, seeks to it
+        (the view follows the playback position).
+        """
+        bubble = self.text_bubble_scene.handle_tabbing(backward)
+        if bubble is None:
+            return
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        if not visible.contains(bubble.sceneBoundingRect()):
+            self.audioplayer.seek_position_absolute(int(bubble.relative_x * self.audioplayer.n_frames))
+            events.log('seek', method='tab', position=self.audioplayer.position_ms())
 
     def get_annotations(self) -> list[TextBubble]:
         return self.scene().list_all_text_bubbles()
@@ -326,10 +428,12 @@ class TranscriptionPanel(QGraphicsView):
         pix_per_frame = self.PX_PER_S / self.audioplayer.sample_rate
         return int(pix / pix_per_frame)
 
-    def add_transcription(self, rel_x: float, text: str, keys: list[str], method: str = 'hotkey'):
+    def add_transcription(self, placements: list[tuple[str, float]], label: str, keys: list[str], method: str = 'hotkey'):
         """
-        Adds an annotation made with hotkeys or a gesture (keys: the ToDI symbols), at relative position rel_x.
+        Adds an annotation made with hotkeys or a gesture (keys: the ToDI symbols), as one bubble per part of the
+        label, each at its own relative position (placements: (part, rel_x) pairs; see todi.align).
         """
-        bubbles = self.text_bubble_scene.new_item_relx(rel_x, text)
-        events.log('add_annotation', method=method, label=text, keys=keys,
-                    position=round(rel_x * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles])
+        bubbles = [bubble for part, rel_x in placements for bubble in self.text_bubble_scene.new_item_relx(rel_x, part)]
+        events.log('add_annotation', method=method, label=label, keys=keys,
+                   position=round(placements[0][1] * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles],
+                   parts=[bubble.event_fields() for bubble in bubbles])

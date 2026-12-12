@@ -45,7 +45,7 @@ def main():
     app.setWindowIcon(icon)
     window.setWindowIcon(icon)
 
-    tab_interceptor = ui_helpers.TabInterceptor(lambda backward: (window.currently_pressed_keys_tracker.reset() or window.transcription_panel.text_bubble_scene.handle_tabbing(backward)))
+    tab_interceptor = ui_helpers.TabInterceptor(lambda backward: (window.currently_pressed_keys_tracker.reset() or window.transcription_panel.tab_to_bubble(backward)))
     app.installEventFilter(tab_interceptor)
 
     help_box = ui_helpers.HelpOverlay(window)
