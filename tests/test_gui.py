@@ -524,9 +524,13 @@ def test_failing_autosave_doesnt_crash(make_window, qtbot, tmp_path, monkeypatch
     w.audioplayer.set_position(w.audioplayer.sample_rate)
     press_together(qtbot, w, Qt.Key.Key_Up)
 
-    def fail(*args, **kwargs):
-        raise OSError('disk full')
-    monkeypatch.setattr(io, 'write_to_json', fail)
+    original_write = io.write_to_json
+
+    def fail_to_file(data, to_file):
+        if to_file is not None:
+            raise OSError('disk full')
+        original_write(data, to_file)
+    monkeypatch.setattr(io, 'write_to_json', fail_to_file)
     w.autosave()
     assert 'Could not save' in w.statusBar().currentMessage()
 
@@ -665,3 +669,26 @@ def test_spectrogram_height_follows_window(make_window, qtbot):
     assert bubble.pos().y() >= 300  # below the spectrogram
     w.resize(1000, 400)
     qtbot.waitUntil(lambda: panel.spectrogram_rect().height() == panel.SPECTROGRAM_HEIGHT, timeout=1000)
+
+
+def test_spectrogram_at_the_top(make_window, qtbot):
+    w = make_window()
+    w.resize(1000, 1200)  # much taller than the scene
+    w.show()
+    qtbot.waitExposed(w)
+    panel = w.transcription_panel
+    top = panel.mapFromScene(panel.spectrogram_rect().topLeft()).y()
+    assert top <= 1  # at the top of the view, not centered vertically
+
+
+def test_closing_survives_failing_last_resort(make_window, qtbot, tmp_path, monkeypatch):
+    from toneswiper import io
+    w = make_window(save_as_json=str(tmp_path / 'out.json'))
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+
+    def fail(*args, **kwargs):  # writing to the file fails, and so does printing in the terminal
+        raise OSError('disk full; no terminal')
+    monkeypatch.setattr(io, 'write_to_json', fail)
+    w.close()  # (dialog answered: close without saving)
+    assert not w.isVisible()

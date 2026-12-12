@@ -538,6 +538,15 @@ class ToneSwiperWindow(QMainWindow):
         return {**self.json_other_entries,
                 **{str(file): transcription for file, transcription in zip(self.wavfiles, self.transcriptions)}}
 
+    def print_annotations(self):
+        """
+        The last resort, when not saving: printing the annotations (as json) in the terminal.
+        """
+        try:
+            io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+        except (OSError, ValueError) as e:  # e.g., no terminal anymore
+            logger.error(f'Could not print the annotations either: {e}')
+
     def save(self) -> bool:
         """
         Final save, upon closing. If there's no save target, or saving fails, asks the user what to do; if the user
@@ -550,7 +559,7 @@ class ToneSwiperWindow(QMainWindow):
                 if self.write_to_file():
                     break
                 if not self.ASK_BEFORE_DISCARDING or not any(self.transcriptions):
-                    io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+                    self.print_annotations()
                     break
                 answer = QMessageBox.question(
                     self, 'Save annotations?', 'You haven\'t chosen where to save your annotations. Save them to a '
@@ -567,7 +576,7 @@ class ToneSwiperWindow(QMainWindow):
                 if self.choose_json_target():
                     break
             elif answer == QMessageBox.StandardButton.Discard:
-                io.write_to_json(self.transcriptions_as_dict(), to_file=None)
+                self.print_annotations()
                 break
             elif answer == QMessageBox.StandardButton.Cancel:
                 return False

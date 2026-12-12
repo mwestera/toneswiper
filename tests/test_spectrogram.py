@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pytest
 
@@ -50,7 +52,8 @@ def test_shutdown_stops_rendering_ahead(qapp, make_audio):
     images.prefetch(make_audio(seconds=30), 5400, 200)
     processes = list(images.executor._processes.values())
     images.shutdown()
-    for process in processes:
-        process.join(timeout=10)
-        assert not process.is_alive()
+    deadline = time.monotonic() + 10
+    while any(process.is_alive() for process in processes) and time.monotonic() < deadline:
+        time.sleep(.05)  # (rather than join(), which the executor's own thread may be doing at the same time)
+    assert not any(process.is_alive() for process in processes)
     assert images.pending == {} and images.executor is None

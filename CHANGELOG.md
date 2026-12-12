@@ -15,7 +15,8 @@
 - F1 shows and hides the help; Escape also hides it.
 - Zoom in/out with Ctrl+mouse wheel (or pinching, on some trackpads); remembered like the playback speed.
 - The delay bar fades out after 5 annotations in a row by gesture, and is shown again upon using the keyboard (⚙: or always/never show it).
-- The spectrogram takes about 30% of the window's height (at least 200 px).
+- The spectrogram takes about 30% of the window's height (at least 200 px), at the top of the window.
+- Spectrogram settings common for speech: broadband (5 ms window, up to 5000 Hz, 50 dB range), showing syllables and formants rather than harmonics; the pitch track on a logarithmic scale, within the recording's own (robust) range.
 - Fix: saving to an existing JSON file no longer drops the annotations of audio files not opened in the session; annotations in it are also found when running from another folder.
 - If saving fails (e.g., no permission, disk full), the app no longer quits: autosave tries again later, and when closing you can retry, cancel, or close without saving.
 - When closing with annotations but no save target, you're asked whether to save them.

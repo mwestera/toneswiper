@@ -50,6 +50,7 @@ class TranscriptionPanel(QGraphicsView):
         super().__init__(scene)
 
         self.setViewportMargins(self.PADDING, 10, self.PADDING, 10)
+        self.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)  # spectrogram at the top
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         self.audioplayer = audioplayer

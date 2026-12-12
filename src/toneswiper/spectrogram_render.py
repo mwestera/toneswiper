@@ -33,6 +33,17 @@ def render(path: str, width: int, height: int) -> np.ndarray:
     return np.asarray(canvas.buffer_rgba()).copy()
 
 
+# Common settings for speech: a broadband spectrogram (short window), showing formants, vowel onsets, bursts, i.e.,
+# the syllables (the pitch track shows the melody). Cf. Praat's defaults (except the time step: the image has about
+# 5.6 ms per pixel at zoom 1, so finer steps would be lost).
+WINDOW_LENGTH = .005  # s
+TIME_STEP = .005  # s
+FREQUENCY_STEP = 20  # Hz
+MAXIMUM_FREQUENCY = 5000  # Hz
+DYNAMIC_RANGE = 50  # dB, below the (nearly) loudest point
+LOUDEST_PERCENTILE = 99.99  # rather than the very loudest point, which may be an outlier (making all else dark)
+
+
 def analyse(path):
     """
     Pitch and spectrogram (parselmouth), and the sound's start and end time.
@@ -43,39 +54,43 @@ def analyse(path):
     pitch = snd.to_pitch(None)
     pre = snd.copy()
     pre.pre_emphasize()
-    spec = pre.to_spectrogram(window_length=0.05, time_step=0.02, frequency_step=25, maximum_frequency=4000)
+    spec = pre.to_spectrogram(window_length=WINDOW_LENGTH, time_step=TIME_STEP, frequency_step=FREQUENCY_STEP,
+                              maximum_frequency=MAXIMUM_FREQUENCY)
     return pitch, spec, snd.xmin, snd.xmax
 
 
-def draw_spectrogram(spec, ax, dynamic_range=70):
+def draw_spectrogram(spec, ax):
     """
-    From parselmouth spectrogram to a matplotlib plot.
+    From parselmouth spectrogram to a matplotlib plot: gray, with an orange tint on top.
     """
-    data = 10 * np.log10(np.maximum(spec.values, 1e-10))
-    vmax = data.max()
-    vmin = vmax - dynamic_range
-
-    # Orange tint on top of the gray spectrogram (drawn as an image rather than a pcolormesh: looks the same, faster)
-    X, Y = spec.x_grid(), spec.y_grid()
     with np.errstate(divide='ignore'):
-        sg_db = 10 * np.log10(spec.values)
-    ax.imshow(sg_db, origin='lower', aspect='auto', cmap='afmhot', alpha=.5, extent=[X[0], X[-1], Y[0], Y[-1]],
-              vmin=sg_db.max() - dynamic_range, zorder=1, interpolation='nearest')
-    ax.axis(ymin=spec.ymin, ymax=spec.ymax)
+        db = (10 * np.log10(spec.values)).astype('float32')
+    finite = db[np.isfinite(db)]
+    vmax = np.percentile(finite, LOUDEST_PERCENTILE) if finite.size else 0
+    vmin = vmax - DYNAMIC_RANGE
+    db[~np.isfinite(db)] = vmin
 
-    ax.imshow(data, origin='lower', aspect='auto', cmap='gray', extent=[spec.xmin, spec.xmax, 0, spec.ymax], vmin=vmin,
-              vmax=vmax)
-    ax.set_ylabel('Frequency (Hz)')
+    X, Y = spec.x_grid(), spec.y_grid()
+    ax.imshow(db, origin='lower', aspect='auto', cmap='afmhot', alpha=.5, extent=[X[0], X[-1], Y[0], Y[-1]],
+              vmin=vmin, vmax=vmax, zorder=1, interpolation='nearest')
+    ax.axis(ymin=spec.ymin, ymax=spec.ymax)
+    ax.imshow(db, origin='lower', aspect='auto', cmap='gray', extent=[spec.xmin, spec.xmax, 0, spec.ymax],
+              vmin=vmin, vmax=vmax)
 
 
 def draw_pitch(pitch, ax):
     """
-    From parselmouth pitch track to a matplotlib plot.
+    From parselmouth pitch track to a matplotlib plot: on a logarithmic scale (equal steps sound equally large),
+    between robust bounds of this recording's pitch range (ignoring outliers such as octave errors).
     """
     pitch_values = pitch.selected_array['frequency']
     pitch_values[pitch_values == 0] = np.nan
-    times = pitch.xs()
-    ax.plot(times, pitch_values, color=(0, 1, 1), linewidth=2)
-    # ax.set_ylim(0, 1000)
-    ax.set_ylabel('Pitch (Hz)')
-
+    ax.plot(pitch.xs(), pitch_values, color=(0, 1, 1), linewidth=2)
+    voiced = pitch_values[~np.isnan(pitch_values)]
+    low, high = np.percentile(voiced, [5, 95]) if voiced.size else (75, 500)
+    low, high = low / 1.25, high * 1.25  # (about 4 semitones of margin)
+    if high / low < 2:  # at least an octave
+        middle = np.sqrt(low * high)
+        low, high = middle / np.sqrt(2), middle * np.sqrt(2)
+    ax.set_yscale('log')
+    ax.set_ylim(low, high)

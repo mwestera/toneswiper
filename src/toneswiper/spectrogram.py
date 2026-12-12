@@ -73,6 +73,9 @@ class SpectrogramImages:
             processes = list(getattr(self.executor, '_processes', {}).values())  # (private, hence the care)
             self.executor.shutdown(wait=False, cancel_futures=True)
             for process in processes:  # don't wait for a rendering in progress (Python would, at exit)
-                process.terminate()
+                try:
+                    process.terminate()
+                except Exception:  # e.g., already ended
+                    pass
             self.executor = None
         self.pending.clear()
