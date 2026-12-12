@@ -20,7 +20,7 @@ class HelpOverlay(QWidget):
              "(or choose a save target via the ⚙ button, top right)."
              "<li>Do <code>toneswiper --help</code> for more detail about command-line options."
              "</ul>"
-             "{scheme_help}" + gestures.HELP_HTML +
+             "{scheme_help}{gesture_help}"
              "<h2>📻 Navigation and audio commands</h2>"
              "<ul>"
              "<li>F1: Display this help"
@@ -56,7 +56,9 @@ class HelpOverlay(QWidget):
         self.setFont(font)
 
         layout = QVBoxLayout(self)
-        label = QLabel(self.text.replace('{scheme_help}', scheme.current.HELP_HTML))
+        text = (self.text.replace('{scheme_help}', scheme.current.HELP_HTML)
+                .replace('{gesture_help}', gestures.help_html(scheme.current.transcribe)))
+        label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(label)
 

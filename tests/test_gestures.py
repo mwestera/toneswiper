@@ -83,3 +83,46 @@ def test_direction_changes_need_threshold():
     assert gestures.vertical_directions([100, 60, 70, 20], threshold=20) == ['up']  # small dip ignored
     assert gestures.vertical_directions([100, 60, 85, 20], threshold=20) == ['up', 'down', 'up']
     assert gestures.vertical_directions([100, 110, 90], threshold=20) == []
+
+
+def test_help_with_todi():
+    text = gestures.help_html(todi.transcribe)
+    for label in ['H*', 'L*', 'L*H', 'H*L', 'L*HL', 'H*LH', 'H*!H', '%H', '%L', 'H%', 'L%', 'H*L H%', ': %.']:
+        assert label in text, label
+
+
+def test_help_with_other_scheme():
+    def transcribe(symbols):
+        if '<' in symbols:
+            raise ValueError('no left boundaries in this scheme')
+        return '-'.join(symbols)
+    text = gestures.help_html(transcribe)
+    assert 'high (upper half): H;' in text and 'H-L-H->' in text
+    assert 'Double left click' not in text  # nothing valid left
+    assert 'H*' not in text
+
+
+def test_help_matches_gestures():
+    """
+    Each gesture in the help results in the symbols listed there.
+    """
+    up, down, high_low_high = path(MID + 40, HIGH), path(MID - 40, LOW), path(HIGH, LOW, HIGH)
+    examples = {
+        ('Left click', 'high (upper half)'): ([(500, HIGH)], False, False, 'left'),
+        ('Left click', 'low (lower half)'): ([(500, LOW)], False, False, 'left'),
+        ('Left drag', 'up'): (up, False, False, 'left'),
+        ('Left drag', 'down'): (down, False, False, 'left'),
+        ('Left drag', 'low-high-low'): (path(LOW, HIGH, LOW), False, False, 'left'),
+        ('Left drag', 'high-low-high'): (high_low_high, False, False, 'left'),
+        ('Left click high and hold', 'then drag down a bit'): (path(HIGH, HIGH + 25), False, True, 'left'),
+        ('Double left click', 'high, or drag down'): (down, True, False, 'left'),
+        ('Double left click', 'low, or drag up'): (up, True, False, 'left'),
+        ('Right click (single or double)', 'high, or drag up'): (up, False, False, 'right'),
+        ('Right click (single or double)', 'low, or drag down'): (down, True, False, 'right'),
+        ('Right click (single or double)', 'drag high-low-high'): (high_low_high, False, False, 'right'),
+        ('Right click (single or double)', 'drag right, or hold in the middle'): ([(500, MID)], True, True, 'right'),
+    }
+    for gesture, variants in gestures.HELP:
+        for variant, symbols in variants:
+            points, double, held, button = examples[gesture, variant]
+            assert gestures.gesture_symbols(points, H, double, held, button) == symbols, (gesture, variant)

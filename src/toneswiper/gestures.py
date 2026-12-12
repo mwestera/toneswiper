@@ -91,14 +91,36 @@ def gesture_symbols(points: list[tuple[float, float]], height: float, double: bo
     return None
 
 
-HELP_HTML = ("<h2>🖱 Mouse gestures on the spectrogram</h2>"
-             "<ul>"
-             "<li>Annotations are placed where a gesture starts (horizontally)."
-             "<li><b>Left click</b> high/low (upper/lower half): H*/L*."
-             "<li><b>Left drag</b> up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH."
-             "<li><b>Left click high and hold</b>, then drag down a bit: H*!H."
-             "<li><b>Double left click</b> high, or drag down: %H; low, or drag up: %L."
-             "<li><b>Right click</b> (single or double) high, or drag up: H%; low, or drag down: L%; "
-             "drag high-low-high: H*L H%; drag right, or hold in the middle: %."
-             "<li>Hold <b>Control</b> for downstep, <b>Shift</b> for uncertain."
-             "</ul>")
+HELP = [  # for the help text: (gesture, [(variant, symbols)]), the labels coming from the scheme in use
+    ('Left click', [('high (upper half)', ['H']), ('low (lower half)', ['L'])]),
+    ('Left drag', [('up', ['L', 'H']), ('down', ['H', 'L']), ('low-high-low', ['L', 'H', 'L']),
+                   ('high-low-high', ['H', 'L', 'H'])]),
+    ('Left click high and hold', [('then drag down a bit', ['H', '\\'])]),
+    ('Double left click', [('high, or drag down', ['<', 'H']), ('low, or drag up', ['<', 'L'])]),
+    ('Right click (single or double)', [('high, or drag up', ['H', '>']), ('low, or drag down', ['L', '>']),
+                                        ('drag high-low-high', ['H', 'L', 'H', '>']),
+                                        ('drag right, or hold in the middle', ['>'])]),
+]
+
+
+def help_html(transcribe) -> str:
+    """
+    The help text about gestures, with the labels that the given transcribe function (of the scheme in use) gives;
+    gestures without a valid label in that scheme are left out.
+    """
+    items = []
+    for gesture, variants in HELP:
+        described = []
+        for variant, symbols in variants:
+            try:
+                described.append(f'{variant}: {transcribe(symbols)}')
+            except ValueError:
+                continue
+        if described:
+            items.append(f'<li><b>{gesture}</b> ' + '; '.join(described) + '.')
+    return ('<h2>🖱 Mouse gestures on the spectrogram</h2>'
+            '<ul>'
+            '<li>Annotations are placed where a gesture starts (horizontally).'
+            + ''.join(items) +
+            '<li>Hold <b>Control</b> or <b>Shift</b> as with the hotkeys (e.g., downstep, uncertain).'
+            '</ul>')
