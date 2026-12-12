@@ -477,3 +477,22 @@ def test_undo_history_per_file(make_window, qtbot):
     assert labels(w) == ['H*']
     ctrl(qtbot, w, Qt.Key.Key_Z)
     assert labels(w) == []
+
+
+def test_help_opens_and_closes(make_window, qtbot):
+    w = make_window()
+    w.show()
+    help_box = w.help_box
+    help_box.toggle()  # = F1
+    assert help_box.isVisible()
+    help_box.toggle()
+    assert not help_box.isVisible()
+    help_box.toggle()
+    qtbot.keyClick(help_box, Qt.Key.Key_Escape)  # within the help window
+    assert not help_box.isVisible()
+    help_box.toggle()
+    qtbot.keyClick(help_box, Qt.Key.Key_F1)
+    assert not help_box.isVisible()
+    help_box.toggle()
+    qtbot.keyClick(w, Qt.Key.Key_Escape)  # in the main window
+    assert not help_box.isVisible()

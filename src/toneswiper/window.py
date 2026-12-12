@@ -6,6 +6,7 @@ import json
 import logging
 
 from PyQt6.QtCore import Qt, QObject, QEvent, QSettings, QTimer
+from PyQt6.QtGui import QShortcut, QKeySequence
 from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLabel, QMessageBox, QHBoxLayout, QToolButton, QMenu, QFileDialog, QInputDialog
 
 from . import io
@@ -13,6 +14,7 @@ from . import events
 from . import scheme
 from .audio import AudioPlayer
 from .panel import TranscriptionPanel
+from .help_window import HelpOverlay
 
 logger = logging.getLogger('toneswiper')
 
@@ -138,6 +140,12 @@ class ToneSwiperWindow(QMainWindow):
         self.current_file_index = None
         self.transcription_loaded = False
         self.load_sound_by_index(0)
+
+        # Help window: F1 opens/closes it (F1 and Escape also close it from within)
+        self.help_box = HelpOverlay(self)
+        QShortcut(QKeySequence("F1"), self, activated=self.help_box.toggle)
+        screen_geom = QApplication.primaryScreen().availableGeometry()
+        self.help_box.move(screen_geom.right() - self.help_box.width(), screen_geom.top())
 
         self.saved_snapshot = json.dumps(self.transcriptions)  # what's on disk, to write only upon changes
         self.autosave_timer = QTimer(self)
@@ -279,6 +287,9 @@ class ToneSwiperWindow(QMainWindow):
         if event.isAutoRepeat() and key not in Keys.FORWARD | Keys.BACKWARD:
             return
 
+        if key == Qt.Key.Key_Escape and self.help_box.isVisible():
+            self.help_box.close()
+            return
         if key in Keys.PAUSE:
             self.currently_pressed_keys_tracker.reset()
             self.audioplayer.toggle_play_pause()

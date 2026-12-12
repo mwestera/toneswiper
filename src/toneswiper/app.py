@@ -7,10 +7,8 @@ import signal
 
 from PyQt6.QtCore import QTimer, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QShortcut, QKeySequence
 
 from . import ui_helpers, cli, events, desktop
-from .help_window import HelpOverlay
 from .window import ToneSwiperWindow
 
 logger = logging.getLogger('toneswiper')
@@ -49,10 +47,6 @@ def main():
     tab_interceptor = ui_helpers.TabInterceptor(lambda backward: (window.currently_pressed_keys_tracker.reset() or window.transcription_panel.tab_to_bubble(backward)))
     app.installEventFilter(tab_interceptor)
 
-    help_box = HelpOverlay(window)
-    QShortcut(QKeySequence("F1"), window, activated=help_box.display_panel)
-    screen_geom = QApplication.primaryScreen().availableGeometry()
-    help_box.move(screen_geom.right() - help_box.width(), screen_geom.top())
 
     # Ctrl+C in the terminal: close the window properly (which saves). The timer lets Python handle the
     # signal at all, since Qt's event loop otherwise blocks it.

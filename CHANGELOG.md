@@ -12,6 +12,7 @@
 - `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`); the help (F1) shows its labels, also for the gestures.
 - Faster switching to the next/previous file: their spectrograms are rendered ahead, in the background.
 - Fix: no more error messages when closing the window (Qt's own scrolls during closing were taken for the user's).
+- F1 shows and hides the help; Escape also hides it.
 - Undo/redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) of any change to the annotations, per audio file; previously Ctrl+Z only removed the most recent annotation.
 - Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
 

@@ -23,7 +23,7 @@ class HelpOverlay(QWidget):
              "{scheme_help}{gesture_help}"
              "<h2>📻 Navigation and audio commands</h2>"
              "<ul>"
-             "<li>F1: Display this help"
+             "<li>F1: Show/hide this help (Escape also hides it)"
              "<li>Alt+F4: Quit (<b>will auto-save</b>)"
              "<li>PageUp/PageDown (also Alt+⬅/➡): Next/previous sound file"
              "<li>Home: Go to start of current sound file."
@@ -67,6 +67,18 @@ class HelpOverlay(QWidget):
         self.show()
         self.activateWindow()
         self.raise_()
+
+    def toggle(self):
+        if self.isVisible():
+            self.close()
+        else:
+            self.display_panel()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_F1, Qt.Key.Key_Escape):
+            self.close()
+        else:
+            super().keyPressEvent(event)
 
     def closeEvent(self, event):
         events.log('close_help')
