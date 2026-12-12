@@ -496,3 +496,20 @@ def test_help_opens_and_closes(make_window, qtbot):
     help_box.toggle()
     qtbot.keyClick(w, Qt.Key.Key_Escape)  # in the main window
     assert not help_box.isVisible()
+
+
+def test_cursor_bar_only_over_spectrogram(make_window, qtbot, monkeypatch):
+    from toneswiper import panel as panel_module
+    w = make_window()
+    w.show()
+    qtbot.waitExposed(w)
+    panel = w.transcription_panel
+
+    def cursor_at(scene_x):
+        global_pos = panel.viewport().mapToGlobal(panel.mapFromScene(QPointF(scene_x, 100)))
+        monkeypatch.setattr(panel_module, 'QCursor', SimpleNamespace(pos=lambda: global_pos))
+        panel.refresh()
+        return panel.cursor_bar.isVisible()
+
+    assert cursor_at(100)
+    assert not cursor_at(-40)  # in the margin before the start of the audio

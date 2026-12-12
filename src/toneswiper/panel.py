@@ -143,6 +143,7 @@ class TranscriptionPanel(QGraphicsView):
 
         cursor_x = self.mapToScene(self.viewport().mapFromGlobal(QCursor.pos())).x()  # checked AFTER scrolling
         self.cursor_bar.setLine(cursor_x, rect.top(), cursor_x, rect.bottom())
+        self.cursor_bar.setVisible(rect.left() <= cursor_x <= rect.right())  # not in the margins beside it
 
     def keyPressEvent(self, event: QKeyEvent):
         """

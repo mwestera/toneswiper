@@ -6,7 +6,7 @@
 - Color coding of gesture traces and bubbles (colorblind-friendly): yellow for accents, magenta for %H/%L, blue for H%/L%/%.
 - Fix: ⬆⬇⬆➡ gives H*L H% (was H*LH H%, while H*LH is only pre-nuclear).
 - Hotkey annotations are placed at the first key press (e.g., H*L at the ⬆), and a right boundary at the last tone key (e.g., L% of H*L L% at the ⬇); previously everything at the last key press.
-- Fix: bubbles at the very start or end of a file are no longer cut off.
+- Fix: bubbles at the very start or end of a file are no longer cut off. (The yellow cursor line stays within the spectrogram.)
 - Tab to a bubble that's out of view seeks to it.
 - A double-click's dot/trace is drawn where its first click was (also while the audio scrolls).
 - `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`); the help (F1) shows its labels, also for the gestures.
