@@ -18,43 +18,55 @@ def path(*ys, x0=500, dx=5):
     return points
 
 
-def label(points, double=False, held=False, modifiers=()):
-    return todi.transcribe(gestures.gesture_symbols(points, H, double, held) + list(modifiers))
+def label(points, double=False, held=False, button='left', modifiers=()):
+    return todi.transcribe(gestures.gesture_symbols(points, H, double, held, button) + list(modifiers))
 
 
-@pytest.mark.parametrize('points, double, held, expected', [
-    ([(500, HIGH)], False, False, 'H*'),
-    ([(500, LOW)], False, False, 'L*'),
-    ([(500, HIGH)], False, True, 'H*'),  # holding without moving: still a click
-    (path(LOW, HIGH), False, False, 'L*H'),
-    (path(HIGH, LOW), False, False, 'H*L'),
-    (path(LOW, HIGH, LOW), False, False, 'L*HL'),
-    (path(HIGH, LOW, HIGH), False, False, 'H*LH'),
-    (path(HIGH, HIGH + 25), False, True, 'H*!H'),  # click high, hold, drag down a bit
-    (path(HIGH, LOW), False, True, 'H*L'),  # hold, then drag down a lot: just a fall
-    (path(MID + 10, LOW), False, True, 'H*L'),  # chant only from the upper half
-    ([(500, HIGH)], True, False, 'H%'),
-    ([(500, LOW)], True, False, 'L%'),
-    (path(LOW, HIGH), True, False, 'H%'),
-    (path(HIGH, LOW), True, False, 'L%'),
-    (path(HIGH, LOW, HIGH), True, False, 'H*L H%'),
-    (path(MID, MID, dx=10), True, False, '%'),  # double-click and drag right
-    ([(500, MID)], True, True, '%'),
-    ([(500, HIGH)], True, True, '%H'),
-    ([(500, LOW)], True, True, '%L'),
+@pytest.mark.parametrize('points, button, double, held, expected', [
+    ([(500, HIGH)], 'left', False, False, 'H*'),
+    ([(500, LOW)], 'left', False, False, 'L*'),
+    ([(500, HIGH)], 'left', False, True, 'H*'),  # holding without moving: still a click
+    (path(LOW, HIGH), 'left', False, False, 'L*H'),
+    (path(HIGH, LOW), 'left', False, False, 'H*L'),
+    (path(LOW, HIGH, LOW), 'left', False, False, 'L*HL'),
+    (path(HIGH, LOW, HIGH), 'left', False, False, 'H*LH'),
+    (path(HIGH, HIGH + 25), 'left', False, True, 'H*!H'),  # click high, hold, drag down a bit
+    (path(HIGH, LOW), 'left', False, True, 'H*L'),  # hold, then drag down a lot: just a fall
+    (path(MID + 10, LOW), 'left', False, True, 'H*L'),  # chant only from the upper half
+    # left boundaries: double left click
+    ([(500, HIGH)], 'left', True, False, '%H'),
+    ([(500, HIGH)], 'left', True, True, '%H'),  # holding allowed
+    (path(MID, LOW), 'left', True, False, '%H'),  # drag down
+    ([(500, LOW)], 'left', True, False, '%L'),
+    (path(MID, HIGH), 'left', True, False, '%L'),  # drag up
+    # right boundaries: double right click
+    ([(500, HIGH)], 'right', True, False, 'H%'),
+    ([(500, HIGH)], 'right', True, True, 'H%'),  # holding allowed
+    (path(MID, HIGH), 'right', True, False, 'H%'),  # drag up
+    ([(500, LOW)], 'right', True, False, 'L%'),
+    (path(MID, LOW), 'right', True, False, 'L%'),  # drag down
+    (path(HIGH, LOW, HIGH), 'right', True, False, 'H*L H%'),
+    (path(MID, MID, dx=10), 'right', True, False, '%'),  # drag right
+    ([(500, MID)], 'right', True, True, '%'),  # hold in the middle
+    # ... and the same with a single right click:
+    ([(500, HIGH)], 'right', False, False, 'H%'),
+    (path(MID, LOW), 'right', False, False, 'L%'),
+    (path(HIGH, LOW, HIGH), 'right', False, False, 'H*L H%'),
+    (path(MID, MID, dx=10), 'right', False, False, '%'),
+    ([(500, MID)], 'right', False, True, '%'),
 ])
-def test_gestures(points, double, held, expected):
-    assert label(points, double, held) == expected
+def test_gestures(points, button, double, held, expected):
+    assert label(points, double, held, button) == expected
 
 
-@pytest.mark.parametrize('points, double, held', [
-    (path(HIGH, LOW, HIGH, LOW), False, False),  # no more than two turns
-    (path(LOW, HIGH, LOW), True, False),  # no combining of double-click with other drags
-    (path(HIGH, LOW), True, True),  # no %HL
-    (path(MID, MID, dx=10), True, True),
+@pytest.mark.parametrize('points, button, double, held', [
+    (path(HIGH, LOW, HIGH, LOW), 'left', False, False),  # no more than two turns
+    (path(MID, MID, dx=10), 'left', True, False),  # no left %
+    (path(HIGH, LOW, HIGH), 'left', True, False),
+    (path(LOW, HIGH, LOW), 'right', True, False),
 ])
-def test_not_gestures(points, double, held):
-    assert gestures.gesture_symbols(points, H, double, held) is None
+def test_not_gestures(points, button, double, held):
+    assert gestures.gesture_symbols(points, H, double, held, button) is None
 
 
 def test_modifiers():

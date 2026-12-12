@@ -11,6 +11,7 @@ try:
     from types import SimpleNamespace
     from PyQt6.QtCore import Qt, QSettings, QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
     from toneswiper import window, events, panel as panel_module
 except ImportError:  # no Qt
     pytest.skip('needs PyQt6', allow_module_level=True)
@@ -85,15 +86,27 @@ def test_modifiers_and_undo(make_window, qtbot):
 
 def test_fall_rise_with_keys(make_window, qtbot):
     w = make_window()
-    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    player = w.audioplayer
+    delay_ms = player.frame_to_original_ms(player.actual_ghost_delay)
+
+    def at(ms):  # sets the playback position such that the ghost (annotation) position is at ms
+        player.set_position(int((ms + delay_ms) * player.sample_rate_ms))
+
+    at(500)
     qtbot.keyPress(w, Qt.Key.Key_Up)
+    at(700)
     qtbot.keyPress(w, Qt.Key.Key_Down)
     qtbot.keyRelease(w, Qt.Key.Key_Up)
+    at(1000)
     qtbot.keyPress(w, Qt.Key.Key_Up)
+    at(1100)
     qtbot.keyPress(w, Qt.Key.Key_Right)
     for key in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Right):
         qtbot.keyRelease(w, key)
-    assert [label for _, label in annotations(w)] == ['H*L', 'H%']  # i.e., H*L H% (split into two bubbles)
+    # H*L H%: the accent at the first key (⬆), the boundary at the last tone key (second ⬆)
+    [(accent_ms, accent), (boundary_ms, boundary)] = annotations(w)
+    assert (accent, boundary) == ('H*L', 'H%')
+    assert accent_ms == pytest.approx(500, abs=10) and boundary_ms == pytest.approx(1000, abs=10)
 
 
 def test_invalid_sequence_adds_nothing(make_window, qtbot):
@@ -147,27 +160,30 @@ class Mouse:
         monkeypatch.setattr(panel_module, 'time', SimpleNamespace(monotonic=lambda: self.now))
         self.x = panel.mapToScene(panel.viewport().rect().center()).x()  # somewhere in view
 
-    def event(self, kind, y, dx=0, modifiers=Qt.KeyboardModifier.NoModifier):
+    def event(self, kind, y, dx=0, modifiers=Qt.KeyboardModifier.NoModifier, button=Qt.MouseButton.LeftButton):
         pos = QPointF(self.panel.mapFromScene(QPointF(self.x + dx, y)))
-        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
-        button = none if kind == QEvent.Type.MouseMove else left
-        buttons = none if kind == QEvent.Type.MouseButtonRelease else left
+        none = Qt.MouseButton.NoButton
+        buttons = none if kind == QEvent.Type.MouseButtonRelease else button
+        button = none if kind == QEvent.Type.MouseMove else button
         return QMouseEvent(kind, pos, self.panel.viewport().mapToGlobal(pos), button, buttons, modifiers)
 
-    def gesture(self, *ys, double=False, hold=False, modifiers=Qt.KeyboardModifier.NoModifier):
+    def gesture(self, *ys, double=False, hold=False, right=False, modifiers=Qt.KeyboardModifier.NoModifier):
+        button = Qt.MouseButton.RightButton if right else Qt.MouseButton.LeftButton
         if double:  # first click of the double-click
-            self.panel.mousePressEvent(self.event(QEvent.Type.MouseButtonPress, ys[0]))
-            self.panel.mouseReleaseEvent(self.event(QEvent.Type.MouseButtonRelease, ys[0]))
+            self.panel.mousePressEvent(self.event(QEvent.Type.MouseButtonPress, ys[0], button=button))
+            self.panel.mouseReleaseEvent(self.event(QEvent.Type.MouseButtonRelease, ys[0], button=button))
             self.now += .1
         press = self.panel.mouseDoubleClickEvent if double else self.panel.mousePressEvent
-        press(self.event(QEvent.Type.MouseButtonDblClick if double else QEvent.Type.MouseButtonPress, ys[0]))
+        kind = QEvent.Type.MouseButtonDblClick if double else QEvent.Type.MouseButtonPress
+        press(self.event(kind, ys[0], button=button))
         if hold:
             self.now += .5
         for y0, y1 in zip(ys, ys[1:]):
             for i in range(1, 11):
                 self.now += .01
-                self.panel.mouseMoveEvent(self.event(QEvent.Type.MouseMove, y0 + (y1 - y0) * i / 10, dx=i))
-        self.panel.mouseReleaseEvent(self.event(QEvent.Type.MouseButtonRelease, ys[-1], modifiers=modifiers))
+                self.panel.mouseMoveEvent(self.event(QEvent.Type.MouseMove, y0 + (y1 - y0) * i / 10, dx=i, button=button))
+        end_dx = 10 if len(ys) > 1 else 0
+        self.panel.mouseReleaseEvent(self.event(QEvent.Type.MouseButtonRelease, ys[-1], dx=end_dx, modifiers=modifiers, button=button))
         self.panel.commit_pending_click()  # instead of waiting for the double-click interval
 
 
@@ -178,21 +194,22 @@ def mouse_window(make_window, monkeypatch):
     return w, Mouse(w.transcription_panel, monkeypatch)
 
 
-@pytest.mark.parametrize('ys, double, hold, expected', [
-    ([Mouse.HIGH], False, False, 'H*'),
-    ([Mouse.LOW], False, False, 'L*'),
-    ([Mouse.HIGH, Mouse.LOW], False, False, 'H*L'),
-    ([Mouse.LOW, Mouse.HIGH, Mouse.LOW], False, False, 'L*HL'),
-    ([Mouse.LOW], True, False, 'L%'),
-    ([Mouse.HIGH, Mouse.LOW], True, False, 'L%'),
-    ([Mouse.HIGH, Mouse.LOW, Mouse.HIGH], True, False, 'H*L H%'),
-    ([Mouse.HIGH], True, True, '%H'),
-    ([Mouse.MID], True, True, '%'),
-    ([Mouse.HIGH, Mouse.HIGH + 25], False, True, 'H*!H'),
+@pytest.mark.parametrize('ys, right, double, hold, expected', [
+    ([Mouse.HIGH], False, False, False, 'H*'),
+    ([Mouse.LOW], False, False, False, 'L*'),
+    ([Mouse.HIGH, Mouse.LOW], False, False, False, 'H*L'),
+    ([Mouse.LOW, Mouse.HIGH, Mouse.LOW], False, False, False, 'L*HL'),
+    ([Mouse.HIGH, Mouse.HIGH + 25], False, False, True, 'H*!H'),
+    ([Mouse.HIGH], False, True, False, '%H'),
+    ([Mouse.MID, Mouse.HIGH], False, True, False, '%L'),
+    ([Mouse.LOW], True, True, False, 'L%'),
+    ([Mouse.MID, Mouse.HIGH], True, True, True, 'H%'),
+    ([Mouse.HIGH, Mouse.LOW, Mouse.HIGH], True, True, False, 'H*L H%'),
+    ([Mouse.MID], True, True, True, '%'),
 ])
-def test_gestures(mouse_window, ys, double, hold, expected):
+def test_gestures(mouse_window, ys, right, double, hold, expected):
     w, mouse = mouse_window
-    mouse.gesture(*ys, double=double, hold=hold)
+    mouse.gesture(*ys, double=double, hold=hold, right=right)
     result = annotations(w)  # a label with a space (H*L H%) becomes two bubbles
     assert ' '.join(label for _, label in result) == expected  # in particular, nothing from a double-click's first click
     if len(result) == 1:  # (splitting shifts the parts)
@@ -212,3 +229,64 @@ def test_no_gestures_below_spectrogram(mouse_window):
     w, mouse = mouse_window
     mouse.gesture(300, 350)
     assert annotations(w) == []
+
+
+def test_gesture_traces_are_colored_and_fade(mouse_window, qtbot):
+    w, mouse = mouse_window
+    panel = w.transcription_panel
+    panel.GESTURE_FADE_MS = 100
+
+    def gesture_items():
+        traces = [item for item in panel.scene().items()
+                  if isinstance(item, QGraphicsPathItem) and not item.path().isEmpty()]
+        dots = [item for item in panel.scene().items() if isinstance(item, QGraphicsEllipseItem) and item.isVisible()]
+        return traces, dots
+
+    mouse.gesture(Mouse.HIGH, Mouse.LOW)  # H*L: a trace
+    mouse.gesture(Mouse.LOW, double=True, right=True)  # L%: a dot (and none left over from the first click)
+    [trace], [dot] = gesture_items()
+    assert trace.pen().color().rgb() == panel.GESTURE_COLORS['accent'].rgb()
+    assert dot.brush().color().rgb() == panel.GESTURE_COLORS['right_boundary'].rgb()
+    assert trace.pen().color().alpha() < 255  # semitransparent
+    qtbot.waitUntil(lambda: gesture_items() == ([], []), timeout=2000)  # faded out and removed
+
+
+def test_bubble_colors(make_window, qtbot):
+    from toneswiper.textbubbles import BACKGROUND_COLORS
+    w = make_window()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Right)  # H*L L%: two bubbles
+    labels = {bubble.toPlainText() for bubble in w.transcription_panel.get_annotations()}
+    assert labels == {"H*L", "L%"}
+    assert BACKGROUND_COLORS['accent'] != BACKGROUND_COLORS['right_boundary']
+    w.transcription_panel.grab()  # paints the bubbles at least once without errors
+
+
+def test_single_right_click(mouse_window):
+    w, mouse = mouse_window
+    mouse.gesture(Mouse.HIGH, right=True)
+    assert [label for _, label in annotations(w)] == ['H%']
+    mouse.gesture(Mouse.LOW, double=True, right=True)  # a double right click gives just one annotation
+    assert sorted(label for _, label in annotations(w)) == ['H%', 'L%']
+
+
+def test_bubbles_at_the_edges_are_within_the_scene(make_window, qtbot):
+    w = make_window()
+    press_together(qtbot, w, Qt.Key.Key_Down, Qt.Key.Key_Right)  # L% at the very start
+    w.audioplayer.seek_end()
+    press_together(qtbot, w, Qt.Key.Key_Up)  # at the very end
+    scene_rect = w.transcription_panel.scene().sceneRect()
+    for bubble in w.transcription_panel.get_annotations():
+        assert scene_rect.contains(bubble.sceneBoundingRect())
+
+
+def test_tab_seeks_to_bubble_out_of_view(make_window, qtbot):
+    w = make_window()
+    w.resize(300, 400)
+    w.show()
+    panel = w.transcription_panel
+    panel.add_transcription([('H*', 0.9)], 'H*', ['H'])  # near the end of a 2 s file
+    w.audioplayer.seek_home()
+    qtbot.wait(50)  # the view follows the playback position
+    panel.tab_to_bubble()
+    assert w.audioplayer.position_ms() == pytest.approx(1800, abs=20)

@@ -42,6 +42,7 @@ def test_translates_to_version_1():
     ]
     assert v1[3]['result'] == 500  # in ms of playback time, as in version 1
     assert v1[4]['arguments'] == {'time_ms': 0.42, 'text': 'H*L'}  # (sic: relative position)
+    assert v1[4]['method'] == 'hotkey'
     assert (v1[8]['before'], v1[8]['after']) == ('H*L', '!H*L')
     assert all('time' in row for row in v1)
 
