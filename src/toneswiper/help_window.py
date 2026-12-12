@@ -43,7 +43,7 @@ class HelpOverlay(QWidget):
              "<li>Click and drag an annotation to move it."
              "<li>When editing an annotation, hit shift+⬅/➡ to slightly move it horizontally."
              "<li>Right-click an existing annotation to delete it."
-             "<li>Ctrl+Z: 'Undo', i.e., remove most recently added annotation (careful: no 'redo')."
+             "<li>Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo changes to the annotations (per audio file)."
              "<li>Ctrl+X: Remove all annotations of the current audio file; a blank slate!"
              "</ul>")
 

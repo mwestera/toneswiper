@@ -9,6 +9,7 @@ from PyQt6.QtGui import QPainter, QKeyEvent, QPen, QColor, QCursor
 
 from .textbubbles import TextBubbleScene, TextBubble
 from .gesture_input import GestureInput
+from .history import History
 from . import ui_helpers
 from . import events
 from . import spectrogram
@@ -67,6 +68,11 @@ class TranscriptionPanel(QGraphicsView):
         self.timer.start(self.REFRESH_TIME)
 
         self.gesture_input = GestureInput(self)  # mouse gestures on the spectrogram
+
+        # Undo/redo, per audio file:
+        self.histories = {}  # path -> History of annotation states
+        self.history = None  # of the current file
+        scene.annotations_changed = self.record_history
 
         # To override scrolling behavior:
         self.setHorizontalScrollBar(ui_helpers.InterceptingScrollBar(Qt.Orientation.Horizontal, self, self.scroll_bar_interceptor))
@@ -248,16 +254,51 @@ class TranscriptionPanel(QGraphicsView):
         events.log('remove_all', annotations=[bubble.event_fields() for bubble in bubbles])
         for bubble in bubbles:
             bubble.scene().removeItem(bubble)
+        self.record_history()
 
-    def remove_last_annotation(self):
+    # Undo/redo of changes to the annotations: by restoring states (snapshots) of the current file's annotations.
+    def annotation_state(self) -> tuple:
         """
-        Removes the most recently created annotation.
+        The current annotations as (rel_x, label) pairs, oldest first (so that 'most recent' survives undo/redo).
         """
-        bubbles = self.get_annotations()
-        if bubbles:
-            last_bubble = bubbles.pop(0)
-            events.log('undo', **last_bubble.event_fields())
-            last_bubble.scene().removeItem(last_bubble)
+        return tuple((round(bubble.relative_x, 6), bubble.toPlainText())
+                     for bubble in reversed(self.get_annotations()) if bubble.toPlainText())
+
+    def start_history(self, path: str):
+        """
+        To be called once a file's annotations are shown: continues that file's history, if any.
+        """
+        state = self.annotation_state()
+        if path in self.histories:
+            self.histories[path].record(state)  # (normally unchanged)
+        else:
+            self.histories[path] = History(state)
+        self.history = self.histories[path]
+
+    def record_history(self):
+        """
+        To be called once a change to the annotations is complete (e.g., an edit including any deleting/splitting).
+        """
+        if self.history is not None:
+            self.history.record(self.annotation_state())
+
+    def undo(self):
+        self.restore('undo')
+
+    def redo(self):
+        self.restore('redo')
+
+    def restore(self, action: str):
+        if self.history is None:
+            return
+        state = self.history.undo() if action == 'undo' else self.history.redo()
+        if state is None:
+            return
+        for bubble in self.get_annotations():
+            bubble.scene().removeItem(bubble)
+        for rel_x, label in state:
+            self.text_bubble_scene.new_item_relx(rel_x, label)
+        events.log(action, annotations=[(round(rel_x * self.audioplayer.duration_ms), label) for rel_x, label in state])
 
     def get_last_annotated_frame(self):
         if bubbles := self.get_annotations():
@@ -287,3 +328,4 @@ class TranscriptionPanel(QGraphicsView):
         events.log('add_annotation', method=method, label=label, keys=keys,
                    position=round(placements[0][1] * self.audioplayer.duration_ms), ids=[bubble.id for bubble in bubbles],
                    parts=[bubble.event_fields() for bubble in bubbles])
+        self.record_history()

@@ -133,16 +133,26 @@ class TextBubble(QGraphicsTextItem):
         return {'id': self.id, 'label': self.toPlainText(),
                 'position': round(self.relative_x * duration_ms) if duration_ms else None}
 
+    def changed(self, scene=None):
+        """
+        To be called once a change by the user is complete, e.g., for undo/redo; scene: if no longer in it.
+        """
+        scene = scene or self.scene()
+        if scene is not None and scene.annotations_changed is not None:
+            scene.annotations_changed()
+
     def register_shift_left_right(self):
         events.log('move_annotation', method='keyboard', **self.event_fields())
+        self.changed()
 
     def contextMenuEvent(self, event: QContextMenuEvent):
         """
         Right click removes a TextBubble.
         """
-        if self.scene():
+        if scene := self.scene():
             events.log('delete_annotation', method='right_click', **self.event_fields())
-            self.scene().removeItem(self)
+            scene.removeItem(self)
+            self.changed(scene)
 
     def mouseMoveEvent(self, event):
         """
@@ -164,6 +174,7 @@ class TextBubble(QGraphicsTextItem):
 
     def register_mouse_move(self):
         events.log('move_annotation', method='mouse', **self.event_fields())
+        self.changed()
 
     def focusOutEvent(self, event):
         """
@@ -178,37 +189,44 @@ class TextBubble(QGraphicsTextItem):
         self.setTextCursor(cursor)
 
         self.setPlainText(self.toPlainText().strip())
-        self.log_edit()
+        edited = self.log_edit()
+        scene = self.scene()
 
         if not self.toPlainText():
-            if self.scene():
-                self.scene().removeItem(self)
-            return
-
-        if self.scene() and ' ' in self.toPlainText():
+            if scene:
+                scene.removeItem(self)
+        elif scene and ' ' in self.toPlainText():
             self.split_on_spaces()
-            return
+        else:
+            self.item_to_focus_next[0] = self
+            self.snap()
+            if event is not None:
+                super().focusOutEvent(event)
+        if edited:
+            self.changed(scene)  # only now, after deleting or splitting
 
-        self.item_to_focus_next[0] = self
-        self.snap()
-        if event is not None:
-            super().focusOutEvent(event)
-
-    def log_edit(self):
+    def log_edit(self) -> bool:
         """
         Logs the result of editing (if anything changed): adding (if created by double-click), editing or deleting.
+        Returns whether anything changed (a double-click bubble left empty doesn't count).
         """
         text = self.toPlainText()
         fields = self.event_fields()
+        changed = True
         if self.created_by_mouse:
             if text:
                 events.log('add_annotation', method='mouse', **fields)
                 self.created_by_mouse = False
+            else:
+                changed = False
         elif not text:
             events.log('delete_annotation', method='edit', **{**fields, 'label': self.text_before_edit})
         elif text != self.text_before_edit:
             events.log('edit_annotation', before=self.text_before_edit, after=text, **fields)
+        else:
+            changed = False
         self.text_before_edit = text
+        return changed
 
     def split_on_spaces(self, log=True) -> list['TextBubble']:
         """
@@ -304,6 +322,7 @@ class TextBubbleScene(QGraphicsScene):
         super().__init__()
         self.item_to_focus_next = [None]
         self.timeline_width = 0  # of the audio in the scene, from x=0 (the scene itself extends a bit beyond it)
+        self.annotations_changed = None  # optional callback, upon any change by the user (for undo/redo)
 
     def mouseDoubleClickEvent(self, event):
         """

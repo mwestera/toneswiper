@@ -12,6 +12,7 @@
 - `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`).
 - Faster switching to the next/previous file: their spectrograms are rendered ahead, in the background.
 - Fix: no more error messages when closing the window (Qt's own scrolls during closing were taken for the user's).
+- Undo/redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) of any change to the annotations, per audio file; previously Ctrl+Z only removed the most recent annotation.
 - Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
 
 ## 0.4.0 (2026-12-12)

@@ -176,6 +176,7 @@ class ToneSwiperWindow(QMainWindow):
 
         self.transcription_panel.load_visualisation_for_audio(current_wav_path, duration=duration)
         self.transcription_panel.add_annotations(self.transcriptions[self.current_file_index])
+        self.transcription_panel.start_history(current_wav_path)
         self.transcription_loaded = True
 
         events.log('load_sound', method=method, path=current_wav_path, duration=duration,
@@ -327,7 +328,13 @@ class ToneSwiperWindow(QMainWindow):
                 self.audioplayer.seek_end()
                 self.log_seek('end')
         elif key == Qt.Key.Key_Z and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.transcription_panel.remove_last_annotation()
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.transcription_panel.redo()
+            else:
+                self.transcription_panel.undo()
+            self.currently_pressed_keys_tracker.reset()
+        elif key == Qt.Key.Key_Y and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.transcription_panel.redo()
             self.currently_pressed_keys_tracker.reset()
         elif key == Qt.Key.Key_X and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.transcription_panel.remove_all_annotations()

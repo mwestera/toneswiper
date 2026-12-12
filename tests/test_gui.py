@@ -394,3 +394,86 @@ def test_scrolls_only_count_as_users_while_window_is_open(make_window, qtbot):
     w.close()  # closes the audio player too
     panel.scrollContentsBy(-90, 0)  # e.g., by Qt while the window is being destroyed: no seeking (nor errors)
     panel.centerOn(QPointF(100, 0))
+
+
+def ctrl(qtbot, w, key, shift=False):
+    modifiers = Qt.KeyboardModifier.ControlModifier
+    if shift:
+        modifiers |= Qt.KeyboardModifier.ShiftModifier
+    qtbot.keyClick(w, key, modifiers)
+
+
+def labels(w):
+    return [label for _, label in annotations(w)]
+
+
+def test_undo_redo_adding(make_window, qtbot):
+    w = make_window()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+    press_together(qtbot, w, Qt.Key.Key_Down)
+    assert sorted(labels(w)) == ['H*', 'L*']
+    ctrl(qtbot, w, Qt.Key.Key_Z)
+    assert labels(w) == ['H*']
+    ctrl(qtbot, w, Qt.Key.Key_Z)
+    assert labels(w) == []
+    ctrl(qtbot, w, Qt.Key.Key_Z)  # nothing more to undo
+    assert labels(w) == []
+    ctrl(qtbot, w, Qt.Key.Key_Z, shift=True)
+    assert labels(w) == ['H*']
+    ctrl(qtbot, w, Qt.Key.Key_Y)
+    assert sorted(labels(w)) == ['H*', 'L*']
+
+
+def test_undo_editing_moving_deleting(bubble_window, qtbot):
+    from PyQt6.QtGui import QContextMenuEvent
+    w, panel, bubble = bubble_window
+    start = bubble.relative_x
+    bubble.setFocus()
+    qtbot.keyClick(panel.viewport(), Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)  # move
+    moved = bubble.relative_x
+    qtbot.keyClick(panel.viewport(), Qt.Key.Key_Return)
+    qtbot.wait(10)
+    bubble = panel.get_annotations()[0]
+    bubble.setFocus()
+    qtbot.wait(20)
+    qtbot.keyClicks(panel.viewport(), 'L*')  # edit
+    qtbot.keyClick(panel.viewport(), Qt.Key.Key_Return)
+    qtbot.wait(10)
+    pos = panel.mapFromScene(panel.get_annotations()[0].sceneBoundingRect().center())
+    panel.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, panel.viewport().mapToGlobal(pos)))  # delete
+    qtbot.wait(10)
+    assert labels(w) == []
+
+    panel.undo()
+    assert labels(w) == ['L*']
+    panel.undo()
+    assert labels(w) == ['H*'] and panel.get_annotations()[0].relative_x == pytest.approx(moved)
+    panel.undo()
+    assert panel.get_annotations()[0].relative_x == pytest.approx(start)
+    panel.redo()
+    panel.redo()
+    panel.redo()
+    assert labels(w) == []
+
+
+def test_undo_remove_all(make_window, qtbot):
+    w = make_window()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Right)
+    ctrl(qtbot, w, Qt.Key.Key_X)
+    assert labels(w) == []
+    ctrl(qtbot, w, Qt.Key.Key_Z)
+    assert sorted(labels(w)) == ['H*L', 'L%']
+
+
+def test_undo_history_per_file(make_window, qtbot):
+    w = make_window()
+    w.audioplayer.set_position(w.audioplayer.sample_rate)
+    press_together(qtbot, w, Qt.Key.Key_Up)
+    qtbot.keyClick(w, Qt.Key.Key_PageDown)  # next file
+    ctrl(qtbot, w, Qt.Key.Key_Z)  # nothing to undo here
+    qtbot.keyClick(w, Qt.Key.Key_PageUp)  # back
+    assert labels(w) == ['H*']
+    ctrl(qtbot, w, Qt.Key.Key_Z)
+    assert labels(w) == []
