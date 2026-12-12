@@ -34,7 +34,8 @@ def v2_to_v1(rows: list[dict]) -> list[dict]:
                     'wheel': 'TranscriptionPanel.manualScrollContentsBy',
                     'center': 'TranscriptionPanel.manualCenterOn',
                     'scrollbar': 'TranscriptionPanel.scroll_bar_interceptor',
-                    'last_annotation': 'ToneSwiperWindow.register_go_to_last_annotation'}[row['method']]
+                    'last_annotation': 'ToneSwiperWindow.register_go_to_last_annotation',
+                    'tab': 'TranscriptionPanel.tab_to_bubble'}[row['method']]
             new = {'action': name, 'result': row['position']}
         elif action == 'change_playback_rate':
             playback_rate = row['playback_rate']
@@ -45,7 +46,7 @@ def v2_to_v1(rows: list[dict]) -> list[dict]:
         elif action == 'change_seek_step':
             new = {'action': 'AudioPlayer.increase_seek_step', 'result': row['seek_step']}
         elif action == 'add_annotation' and row['method'] in ('hotkey', 'gesture'):  # (version 1 had no gestures)
-            new = {'action': 'TranscriptionPanel.add_transcription',
+            new = {'action': 'TranscriptionPanel.add_transcription', 'method': row['method'],
                    'arguments': {'time_ms': row['position'] / duration, 'text': row['label']}}  # (sic: relative)
         elif action == 'add_annotation':  # mouse: in version 1, a double-click followed by editing the new bubble
             v1_rows.append({'time': row['time'], 'action': 'TextBubbleScene.new_item_from_doubleclick',

@@ -823,7 +823,7 @@ def collect_all_data(paths):
                     "action": "add_transcription",
                     "position": int(row["arguments"]["time_ms"] * settings['sound_duration']),
                     "label": label,
-                    "method": "hotkey",
+                    "method": row.get("method", "hotkey"),  # 'gesture' in (translated) new logs
                 }
                 rough_text_bubbles.append(label)
             elif row["action"] == "TextBubbleScene.new_item_from_doubleclick":
