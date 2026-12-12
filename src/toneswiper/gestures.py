@@ -1,15 +1,14 @@
 """
-Mouse gestures on the spectrogram (left button), as an alternative to the hotkeys: what they mean (gesture_symbols,
-free of Qt), and recording/drawing them from mouse events (GestureInput). Only these gestures (no combining):
+Mouse gestures on the spectrogram (left button), as an alternative to the hotkeys: recognizing their shapes (free of
+Qt), and recording/drawing them from mouse events (GestureInput). The shapes (see SHAPES):
 
-- Click high/low (upper/lower half): H*/L*.
-- Drag up/down: L*H/H*L; low-high-low: L*HL; high-low-high: H*LH.
-- Click high, hold, then drag down a bit: H*!H (vocative chant).
-- Drag right, at high/middle/low height: H%/%/L% (right boundaries).
-- Drag left, at high/low height: %H/%L (left boundaries).
-- Ctrl for downstep, Shift for uncertain (as with the hotkeys).
+- click high/low (upper/lower half);
+- drag up/down, low-high-low, high-low-high;
+- click high, hold, then drag down a bit;
+- drag right/left (horizontally), at high/middle/low height (upper/middle/lower third).
 
-Each gesture results in the symbols of the corresponding hotkeys (see todi.py), hence the same labels.
+What a shape means is up to the scheme in use: its GESTURE_SYMBOLS map shapes to symbols, like its KEY_SYMBOLS do for
+keys (see todi.py; e.g., in ToDI dragging right at high height gives H%). Ctrl and Shift work as with the keys.
 The time of the annotation is where the gesture starts (horizontally), regardless of the playback position.
 Points are (x, y) in pixels, y relative to the top of the spectrogram (growing downward).
 """
@@ -21,7 +20,7 @@ from PyQt6.QtCore import Qt, QObject, QTimer, QPointF, QVariantAnimation
 from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
 from PyQt6.QtGui import QPen, QColor, QPainterPath, QBrush
 
-from . import events, scheme
+from . import events, scheme, todi
 from .gui.textbubbles import TRACE_COLORS
 
 logger = logging.getLogger('toneswiper')
@@ -77,51 +76,76 @@ def level(ys: list[float], height: float) -> str | None:
     return 'H' if y < height / 3 else 'L' if y > 2 * height / 3 else None
 
 
-def gesture_symbols(points: list[tuple[float, float]], height: float, held: bool) -> list[str] | None:
+SHAPES = ['click_high', 'click_low', 'drag_up', 'drag_down', 'drag_low_high_low', 'drag_high_low_high',
+          'hold_drag_down', 'drag_right_high', 'drag_right_middle', 'drag_right_low',
+          'drag_left_high', 'drag_left_middle', 'drag_left_low']
+
+
+def gesture_shape(points: list[tuple[float, float]], height: float, held: bool) -> str | None:
     """
-    The symbols (as in todi.py, excluding the modifiers '!' and '?') for a gesture, or None if it isn't one.
+    The shape of a gesture (one of SHAPES), or None if it has none of these shapes.
     points: the path of the pointer; height: of the spectrogram; held: whether the pointer was held still after
     pressing.
     """
     xs, ys = [x for x, _ in points], [y for _, y in points]
     dx = xs[-1] - xs[0]
-    if abs(dx) >= MIN_HORIZONTAL_PX and abs(dx) >= HORIZONTAL_RATIO * (max(ys) - min(ys)):  # boundaries
+    if abs(dx) >= MIN_HORIZONTAL_PX and abs(dx) >= HORIZONTAL_RATIO * (max(ys) - min(ys)):  # horizontal
         if len(vertical_directions(ys, ZIGZAG_FRACTION * height)) > 1:  # a squiggle, not a straight(ish) line
             return None
-        tone = level(ys, height)
-        if dx > 0:
-            return [tone, '>'] if tone else ['>']  # H%, L%, %
-        return ['<', tone] if tone else None  # %H, %L (no left %)
+        direction = 'right' if dx > 0 else 'left'
+        height_name = {'H': 'high', 'L': 'low', None: 'middle'}[level(ys, height)]
+        return f'drag_{direction}_{height_name}'
 
     path = ''.join(tones(ys, height))
     if held and path == 'HL' and ys[0] < height / 2 and max(ys) - ys[0] < CHANT_MAX_FRACTION * height:
-        return ['H', '\\']  # H*!H
-    if path in ('H', 'L', 'LH', 'HL', 'LHL', 'HLH'):
-        return list(path)
-    return None
+        return 'hold_drag_down'
+    return {'H': 'click_high', 'L': 'click_low', 'LH': 'drag_up', 'HL': 'drag_down', 'LHL': 'drag_low_high_low',
+            'HLH': 'drag_high_low_high'}.get(path)
 
 
-HELP = [  # for the help text: (gesture, [(variant, symbols)]), the labels coming from the scheme in use
-    ('Click', [('high (upper half)', ['H']), ('low (lower half)', ['L'])]),
-    ('Drag', [('up', ['L', 'H']), ('down', ['H', 'L']), ('low-high-low', ['L', 'H', 'L']),
-              ('high-low-high', ['H', 'L', 'H'])]),
-    ('Click high and hold', [('then drag down a bit', ['H', '\\'])]),
-    ('Drag right', [('high (upper third)', ['H', '>']), ('middle', ['>']), ('low (lower third)', ['L', '>'])]),
-    ('Drag left', [('high', ['<', 'H']), ('low', ['<', 'L'])]),
+def symbol_table() -> dict:
+    """
+    The gesture shapes of the scheme in use, mapped to symbols (a scheme without GESTURE_SYMBOLS gets ToDI's).
+    """
+    return getattr(scheme.current, 'GESTURE_SYMBOLS', todi.GESTURE_SYMBOLS)
+
+
+def gesture_symbols(points: list[tuple[float, float]], height: float, held: bool,
+                    table: dict = None) -> list[str] | None:
+    """
+    The symbols for a gesture (excluding the modifiers '!' and '?'), according to the table (by default that of the
+    scheme in use; see symbol_table), or None if it isn't one of its gestures.
+    """
+    shape = gesture_shape(points, height, held)
+    symbols = (table if table is not None else symbol_table()).get(shape)
+    return list(symbols) if symbols is not None else None
+
+
+HELP = [  # for the help text: (gesture, [(variant, shape)]); the labels come from the scheme in use
+    ('Click', [('high (upper half)', 'click_high'), ('low (lower half)', 'click_low')]),
+    ('Drag', [('up', 'drag_up'), ('down', 'drag_down'), ('low-high-low', 'drag_low_high_low'),
+              ('high-low-high', 'drag_high_low_high')]),
+    ('Click high and hold', [('then drag down a bit', 'hold_drag_down')]),
+    ('Drag right', [('high (upper third)', 'drag_right_high'), ('middle', 'drag_right_middle'),
+                    ('low (lower third)', 'drag_right_low')]),
+    ('Drag left', [('high', 'drag_left_high'), ('middle', 'drag_left_middle'), ('low', 'drag_left_low')]),
 ]
 
 
-def help_html(transcribe) -> str:
+def help_html(transcribe, table: dict = None) -> str:
     """
-    The help text about gestures, with the labels that the given transcribe function (of the scheme in use) gives;
-    gestures without a valid label in that scheme are left out.
+    The help text about gestures, with the labels that the given transcribe function gives for the symbols in the
+    table (by default those of the scheme in use); gestures without a (valid) label in that scheme are left out.
     """
+    table = table if table is not None else symbol_table()
     items = []
     for gesture, variants in HELP:
         described = []
-        for variant, symbols in variants:
+        for variant, shape in variants:
+            if shape not in table:
+                continue
             try:
-                described.append(f'{variant}: {transcribe(symbols)}')
+                described.append(f'{variant}: {transcribe(list(table[shape]))}')
             except ValueError:
                 continue
         if described:

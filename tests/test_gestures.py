@@ -104,14 +104,14 @@ def test_help_with_other_scheme():
             raise ValueError('no left boundaries in this scheme')
         return '-'.join(symbols)
     text = gestures.help_html(transcribe)
-    assert 'high (upper half): H;' in text and 'H->' in text
+    assert 'high (upper half): H;' in text and 'H->' in text and 'middle: >;' in text
     assert 'Drag left' not in text  # nothing valid left
     assert 'H*' not in text
 
 
 def test_help_matches_gestures():
     """
-    Each gesture in the help results in the symbols listed there.
+    Each gesture in the help has the shape listed there; every shape is in the help.
     """
     examples = {
         ('Click', 'high (upper half)'): ([(500, HIGH)], False),
@@ -125,9 +125,44 @@ def test_help_matches_gestures():
         ('Drag right', 'middle'): (horizontal(MID, 60), False),
         ('Drag right', 'low (lower third)'): (horizontal(LOW, 60), False),
         ('Drag left', 'high'): (horizontal(HIGH, -60), False),
+        ('Drag left', 'middle'): (horizontal(MID, -60), False),
         ('Drag left', 'low'): (horizontal(LOW, -60), False),
     }
+    shapes = []
     for gesture, variants in gestures.HELP:
-        for variant, symbols in variants:
+        for variant, shape in variants:
             points, held = examples[gesture, variant]
-            assert gestures.gesture_symbols(points, H, held) == symbols, (gesture, variant)
+            assert gestures.gesture_shape(points, H, held) == shape, (gesture, variant)
+            shapes.append(shape)
+    assert sorted(shapes) == sorted(gestures.SHAPES)
+
+
+def test_todi_table_covers_known_shapes():
+    assert set(todi.GESTURE_SYMBOLS) <= set(gestures.SHAPES)
+    assert set(gestures.SHAPES) - set(todi.GESTURE_SYMBOLS) == {'drag_left_middle'}  # (no left %)
+
+
+def test_other_table():
+    table = {'click_high': ['H'], 'drag_right_middle': ['H', '>']}  # e.g., another scheme's
+    assert gestures.gesture_symbols([(500, HIGH)], H, False, table) == ['H']
+    assert gestures.gesture_symbols(horizontal(MID, 60), H, False, table) == ['H', '>']
+    assert gestures.gesture_symbols([(500, LOW)], H, False, table) is None  # not one of its gestures
+    text = gestures.help_html(lambda symbols: '+'.join(symbols), table)
+    assert 'high (upper half): H;' not in text and 'high (upper half): H.' in text and 'middle: H+>' in text
+    assert 'Drag left' not in text
+
+
+def test_scheme_without_gesture_table_gets_todis(tmp_path):
+    from toneswiper import scheme
+    source = open(todi.__file__).read()
+    start = source.index('GESTURE_SYMBOLS = {')
+    end = source.index('}\n', start) + 2
+    path = tmp_path / 'no_gestures.py'
+    path.write_text(source[:start] + source[end:])
+    try:
+        scheme.load(str(path))
+        assert not hasattr(scheme.current, 'GESTURE_SYMBOLS')
+        assert gestures.symbol_table() is todi.GESTURE_SYMBOLS
+        assert label(horizontal(HIGH, 60)) == 'H%'
+    finally:
+        scheme.reset()

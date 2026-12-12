@@ -1,5 +1,6 @@
 """
-The ToDI transcription scheme: which keys produce which symbols, and how a sequence of symbols becomes a ToDI label.
+The ToDI transcription scheme: which keys and mouse gestures produce which symbols, and how a sequence of symbols
+becomes a ToDI label.
 Free of Qt, so that another ToBI/ToDI-like scheme can be swapped in by providing a module with the same names.
 
 Symbols: 'H' and 'L' (tones, in order of pressing), '<' and '>' (left/right boundary), '\\' (chant),
@@ -19,6 +20,22 @@ KEY_SYMBOLS = {  # Qt key names (as in Qt.Key) -> symbol
 }
 
 MODIFIER_SYMBOLS = {'!', '?'}
+
+GESTURE_SYMBOLS = {  # mouse gestures on the spectrogram (shapes, see gestures.py) -> symbols, as with the keys
+    'click_high': ['H'],
+    'click_low': ['L'],
+    'drag_up': ['L', 'H'],
+    'drag_down': ['H', 'L'],
+    'drag_low_high_low': ['L', 'H', 'L'],
+    'drag_high_low_high': ['H', 'L', 'H'],
+    'hold_drag_down': ['H', '\\'],  # vocative chant
+    'drag_right_high': ['H', '>'],
+    'drag_right_middle': ['>'],
+    'drag_right_low': ['L', '>'],
+    'drag_left_high': ['<', 'H'],
+    'drag_left_low': ['<', 'L'],
+    # (no 'drag_left_middle': there's no left %)
+}
 
 LABELS = {  # 'proto-transcription' -> ToDI label
     'LH': 'L*H',

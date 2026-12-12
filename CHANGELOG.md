@@ -9,7 +9,7 @@
 - Fix: bubbles at the very start or end of a file are no longer cut off. (The yellow cursor line stays within the spectrogram.)
 - Tab to a bubble that's out of view seeks to it.
 - A double-click's dot/trace is drawn where its first click was (also while the audio scrolls).
-- `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`); the help (F1) shows its labels, also for the gestures.
+- `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`, which defines what both keys and mouse gestures mean); the help (F1) shows its labels, also for the gestures.
 - Faster switching to the next/previous file: their spectrograms are rendered ahead, in the background.
 - Fix: no more error messages when closing the window (Qt's own scrolls during closing were taken for the user's).
 - F1 shows and hides the help; Escape also hides it.
