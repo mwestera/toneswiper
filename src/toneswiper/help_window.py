@@ -30,10 +30,11 @@ class HelpOverlay(QWidget):
              "<li>End: Toggles between position of last annotation and end of current sound file."
              "<li>Space: Play/pause current sound file"
              "<li>Angle brackets (&gt; &lt;); also mousewheel 🖱: Fastforward/backward"
+             "<li>Ctrl+mousewheel 🖱: Zoom in/out (horizontally)"
              "<li>Square brackets (], [): decrease/increase delay between audio and annotation timing."
              "<li>Ctrl+square brackets (], [): increase/decrease seek step size."
              "<li>Plus/minus (+, -): increase/decrease playback speed"
-             "<li>Playback speed, delay and seek step are remembered; reset them via the ⚙ button."
+             "<li>Playback speed, delay, seek step and zoom are remembered; reset them via the ⚙ button."
              "</ul>"
 
              "<h2>📝 Editing annotations (text bubbles)</h2>"
