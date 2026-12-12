@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QApplication, QWidget, QMainWindow, QVBoxLayout, QLa
 
 from . import io
 from . import events
-from . import todi
+from . import scheme
 from .audio import AudioPlayer
 from .panel import TranscriptionPanel
 
@@ -18,7 +18,7 @@ logger = logging.getLogger('toneswiper')
 
 
 class Keys:
-    """Keys for navigation and playback (ToDI keys are defined in todi.py)."""
+    """Keys for navigation and playback (annotation keys are defined by the scheme, e.g., todi.py)."""
     PAUSE = {Qt.Key.Key_Space}
     FORWARD = {Qt.Key.Key_Greater, Qt.Key.Key_Period}
     BACKWARD = {Qt.Key.Key_Less, Qt.Key.Key_Comma}
@@ -32,23 +32,31 @@ class Keys:
     END = {Qt.Key.Key_End}
 
 
-TODI_KEYS = {getattr(Qt.Key, name): symbol for name, symbol in todi.KEY_SYMBOLS.items()}
 _MODIFIER_FLAGS = {
     Qt.Key.Key_Control: Qt.KeyboardModifier.ControlModifier,
     Qt.Key.Key_Shift: Qt.KeyboardModifier.ShiftModifier,
     Qt.Key.Key_Alt: Qt.KeyboardModifier.AltModifier,
     Qt.Key.Key_Meta: Qt.KeyboardModifier.MetaModifier,
 }
-TODI_MODIFIER_KEYS = {key: _MODIFIER_FLAGS[key] for key, symbol in TODI_KEYS.items() if symbol in todi.MODIFIER_SYMBOLS}
+
+
+def scheme_keys() -> tuple[dict, dict]:
+    """
+    The current scheme's keys: Qt key -> symbol, and for modifier keys, Qt key -> keyboard modifier flag.
+    """
+    keys = {getattr(Qt.Key, name): symbol for name, symbol in scheme.current.KEY_SYMBOLS.items()}
+    modifier_keys = {key: _MODIFIER_FLAGS[key] for key, symbol in keys.items() if symbol in scheme.current.MODIFIER_SYMBOLS}
+    return keys, modifier_keys
 
 
 class CurrentlyPressedKeysTracker(QObject):
-    def __init__(self, parent=None):
+    def __init__(self, modifier_keys, parent=None):
         super().__init__(parent)
+        self.modifier_keys = modifier_keys  # not tracked: they're held during, rather than part of, a key sequence
         self.pressed_keys = set()
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat() and event.key() not in TODI_MODIFIER_KEYS:
+        if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat() and event.key() not in self.modifier_keys:
             self.pressed_keys.add(event.key())
         elif event.type() == QEvent.Type.KeyRelease and not event.isAutoRepeat():
             self.pressed_keys.discard(event.key())
@@ -81,7 +89,8 @@ class ToneSwiperWindow(QMainWindow):
         # For registering ToDI transcription key sequences
         self.current_key_sequence = []
         self.current_key_times = []  # (symbol, ms) of each non-modifier key press, for placing the annotation
-        self.currently_pressed_keys_tracker = CurrentlyPressedKeysTracker()
+        self.annotation_keys, self.modifier_keys = scheme_keys()
+        self.currently_pressed_keys_tracker = CurrentlyPressedKeysTracker(self.modifier_keys)
         QApplication.instance().installEventFilter(self.currently_pressed_keys_tracker)
 
         # Loading/saving
@@ -138,7 +147,7 @@ class ToneSwiperWindow(QMainWindow):
     def load_sound_by_index(self, idx: int, method: str = 'start') -> None:
         """
         For an index to a sound file, this function stores current annotations in memory, loads and plays
-        the requested sound file, and (re)loads the corresponding audioviewer (spectogram) and transcription
+        the requested sound file, and (re)loads the corresponding audioviewer (spectrogram) and transcription
         panels (the latter only once the audio's duration is known).
         """
 
@@ -317,13 +326,13 @@ class ToneSwiperWindow(QMainWindow):
             self.currently_pressed_keys_tracker.reset()
         elif key == Qt.Key.Key_X and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.transcription_panel.remove_all_annotations()
-        elif key in TODI_KEYS:
-            symbol = TODI_KEYS[key]
+        elif key in self.annotation_keys:
+            symbol = self.annotation_keys[key]
             self.current_key_sequence.append(symbol)
-            for modifier_key, flag in TODI_MODIFIER_KEYS.items():  # held modifiers count even if their own key press wasn't registered
+            for modifier_key, flag in self.modifier_keys.items():  # held modifiers count even if their own key press wasn't registered
                 if key != modifier_key and event.modifiers() & flag:
-                    self.current_key_sequence.append(TODI_KEYS[modifier_key])
-            if symbol not in todi.MODIFIER_SYMBOLS:
+                    self.current_key_sequence.append(self.annotation_keys[modifier_key])
+            if symbol not in scheme.current.MODIFIER_SYMBOLS:
                 time_ms = self.audioplayer.frame_to_original_ms(self.audioplayer.estimate_current_position() - self.audioplayer.actual_ghost_delay)
                 if self.audioplayer.is_playing:
                     time_ms += int(self.COYOTE_TIME * self.audioplayer.PLAYBACK_RATE)
@@ -347,13 +356,13 @@ class ToneSwiperWindow(QMainWindow):
 
         if self.current_key_sequence and self.current_key_times:
             try:
-                transcription = todi.transcribe(self.current_key_sequence)
+                transcription = scheme.current.transcribe(self.current_key_sequence)
             except ValueError as e:
                 logger.warning(e)
                 events.log('invalid_key_sequence', keys=self.current_key_sequence)
             else:
                 placements = [(part, time_ms / self.audioplayer.duration_ms)
-                              for part, time_ms in todi.align(transcription, self.current_key_times)]
+                              for part, time_ms in scheme.current.align(transcription, self.current_key_times)]
                 self.transcription_panel.add_transcription(placements, transcription, self.current_key_sequence)
 
         self.current_key_sequence = []

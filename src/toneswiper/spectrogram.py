@@ -16,7 +16,7 @@ def make_image_cached(path, width, height):
     fig = Figure(figsize=(width / 100, height / 100), dpi=100)
     canvas = FigureCanvas(fig)
     ax = fig.add_subplot(111)
-    pitch, spec, xmin, xmax = make_spectogram_cached(path)
+    pitch, spec, xmin, xmax = make_spectrogram_cached(path)
 
     draw_spectrogram(spec, ax=ax)
     ax2 = ax.twinx()
@@ -38,9 +38,9 @@ def make_image_cached(path, width, height):
 
 
 @functools.cache
-def make_spectogram_cached(path):
+def make_spectrogram_cached(path):
     """
-    Wrapper around parselmouth spectogram and pitch extraction, to be able to
+    Wrapper around parselmouth spectrogram and pitch extraction, to be able to
     cache it (per .wav file path).
     """
     # Same decoder as the audio player, so that the spectrogram lines up exactly (e.g., mp3 decoders differ in padding).
@@ -55,7 +55,7 @@ def make_spectogram_cached(path):
 
 def draw_spectrogram(spec, ax, dynamic_range=70):
     """
-    From parselmouth spectogram to a matplotlib plot.
+    From parselmouth spectrogram to a matplotlib plot.
     """
     data = 10 * np.log10(np.maximum(spec.values, 1e-10))
     vmax = data.max()

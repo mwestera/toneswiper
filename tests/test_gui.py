@@ -12,7 +12,7 @@ try:
     from PyQt6.QtCore import Qt, QSettings, QEvent, QPointF
     from PyQt6.QtGui import QMouseEvent
     from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsEllipseItem
-    from toneswiper import window, events, panel as panel_module
+    from toneswiper import window, events, gesture_input
 except ImportError:  # no Qt
     pytest.skip('needs PyQt6', allow_module_level=True)
 
@@ -157,7 +157,7 @@ class Mouse:
     def __init__(self, panel, monkeypatch):
         self.panel = panel
         self.now = 100.0
-        monkeypatch.setattr(panel_module, 'time', SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(gesture_input, "time", SimpleNamespace(monotonic=lambda: self.now))
         self.x = panel.mapToScene(panel.viewport().rect().center()).x()  # somewhere in view
 
     def event(self, kind, y, dx=0, modifiers=Qt.KeyboardModifier.NoModifier, button=Qt.MouseButton.LeftButton):
@@ -184,7 +184,7 @@ class Mouse:
                 self.panel.mouseMoveEvent(self.event(QEvent.Type.MouseMove, y0 + (y1 - y0) * i / 10, dx=i, button=button))
         end_dx = 10 if len(ys) > 1 else 0
         self.panel.mouseReleaseEvent(self.event(QEvent.Type.MouseButtonRelease, ys[-1], dx=end_dx, modifiers=modifiers, button=button))
-        self.panel.commit_pending_click()  # instead of waiting for the double-click interval
+        self.panel.gesture_input.commit_pending_click()  # instead of waiting for the double-click interval
 
 
 @pytest.fixture
@@ -234,7 +234,7 @@ def test_no_gestures_below_spectrogram(mouse_window):
 def test_gesture_traces_are_colored_and_fade(mouse_window, qtbot):
     w, mouse = mouse_window
     panel = w.transcription_panel
-    panel.GESTURE_FADE_MS = 100
+    panel.gesture_input.FADE_MS = 100
 
     def gesture_items():
         traces = [item for item in panel.scene().items()
@@ -245,8 +245,8 @@ def test_gesture_traces_are_colored_and_fade(mouse_window, qtbot):
     mouse.gesture(Mouse.HIGH, Mouse.LOW)  # H*L: a trace
     mouse.gesture(Mouse.LOW, double=True, right=True)  # L%: a dot (and none left over from the first click)
     [trace], [dot] = gesture_items()
-    assert trace.pen().color().rgb() == panel.GESTURE_COLORS['accent'].rgb()
-    assert dot.brush().color().rgb() == panel.GESTURE_COLORS['right_boundary'].rgb()
+    assert trace.pen().color().rgb() == panel.gesture_input.COLORS['accent'].rgb()
+    assert dot.brush().color().rgb() == panel.gesture_input.COLORS['right_boundary'].rgb()
     assert trace.pen().color().alpha() < 255  # semitransparent
     qtbot.waitUntil(lambda: gesture_items() == ([], []), timeout=2000)  # faded out and removed
 
@@ -290,3 +290,87 @@ def test_tab_seeks_to_bubble_out_of_view(make_window, qtbot):
     qtbot.wait(50)  # the view follows the playback position
     panel.tab_to_bubble()
     assert w.audioplayer.position_ms() == pytest.approx(1800, abs=20)
+
+
+def test_double_click_dot_at_first_click(mouse_window):
+    w, mouse = mouse_window
+    panel = w.transcription_panel
+    right = Qt.MouseButton.RightButton
+    panel.mousePressEvent(mouse.event(QEvent.Type.MouseButtonPress, Mouse.HIGH, button=right))
+    panel.mouseReleaseEvent(mouse.event(QEvent.Type.MouseButtonRelease, Mouse.HIGH, button=right))
+    first_click = QPointF(mouse.x, Mouse.HIGH)
+    mouse.x += 40  # as if the content scrolled between the clicks
+    panel.mouseDoubleClickEvent(mouse.event(QEvent.Type.MouseButtonDblClick, Mouse.HIGH, button=right))
+    dot = panel.gesture_input.gesture["dot"]
+    assert dot.rect().center().x() == pytest.approx(first_click.x(), abs=1)
+    panel.mouseReleaseEvent(mouse.event(QEvent.Type.MouseButtonRelease, Mouse.HIGH, button=right))
+    [(position, label)] = annotations(w)
+    assert label == 'H%'
+
+
+@pytest.fixture
+def bubble_window(make_window, qtbot, event_log):
+    w = make_window()
+    w.resize(1000, 500)
+    w.show()
+    qtbot.waitExposed(w)
+    panel = w.transcription_panel
+    panel.add_transcription([('H*', 0.5)], 'H*', ['H'])
+    [bubble] = panel.get_annotations()
+    return w, panel, bubble
+
+
+def actions(event_log):
+    return [row['action'] for row in event_log()]
+
+
+def test_edit_bubble_by_typing(bubble_window, qtbot, event_log):
+    w, panel, bubble = bubble_window
+    bubble.setFocus()
+    qtbot.wait(20)  # focusing selects all text (after a moment)
+    qtbot.keyClicks(panel.viewport(), '!H*')
+    qtbot.keyClick(panel.viewport(), Qt.Key.Key_Return)
+    assert [b.toPlainText() for b in panel.get_annotations()] == ['!H*']
+    [edit] = [row for row in event_log() if row['action'] == 'edit_annotation']
+    assert (edit['before'], edit['after'], edit['id']) == ('H*', '!H*', bubble.id)
+
+
+def test_move_bubble_with_shift_arrow(bubble_window, qtbot, event_log):
+    w, panel, bubble = bubble_window
+    bubble.setFocus()
+    before = bubble.relative_x
+    qtbot.keyClick(panel.viewport(), Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    assert bubble.relative_x > before
+    assert 'move_annotation' in actions(event_log)
+
+
+def test_drag_bubble_with_mouse(bubble_window, event_log):
+    w, panel, bubble = bubble_window
+    start = bubble.sceneBoundingRect().center()
+
+    def send(kind, scene_point):
+        pos = QPointF(panel.mapFromScene(scene_point))
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+        button = none if kind == QEvent.Type.MouseMove else left
+        buttons = none if kind == QEvent.Type.MouseButtonRelease else left
+        handler = {QEvent.Type.MouseButtonPress: panel.mousePressEvent, QEvent.Type.MouseMove: panel.mouseMoveEvent,
+                   QEvent.Type.MouseButtonRelease: panel.mouseReleaseEvent}[kind]
+        handler(QMouseEvent(kind, pos, panel.viewport().mapToGlobal(pos), button, buttons, Qt.KeyboardModifier.NoModifier))
+
+    before = bubble.relative_x
+    send(QEvent.Type.MouseButtonPress, start)
+    for dx in range(5, 45, 5):
+        send(QEvent.Type.MouseMove, start + QPointF(dx, 0))
+    send(QEvent.Type.MouseButtonRelease, start + QPointF(40, 0))
+    assert bubble.relative_x > before
+    assert 'move_annotation' in actions(event_log)
+    assert annotations(w)  # not turned into a gesture: bubbles are below the spectrogram
+
+
+def test_delete_bubble_with_right_click(bubble_window, event_log):
+    from PyQt6.QtGui import QContextMenuEvent
+    w, panel, bubble = bubble_window
+    pos = panel.mapFromScene(bubble.sceneBoundingRect().center())
+    panel.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, panel.viewport().mapToGlobal(pos)))
+    assert annotations(w) == []
+    assert 'delete_annotation' in actions(event_log)

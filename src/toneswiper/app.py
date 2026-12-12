@@ -9,7 +9,8 @@ from PyQt6.QtCore import QTimer, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QShortcut, QKeySequence
 
-from . import ui_helpers, cli, events
+from . import ui_helpers, cli, events, desktop
+from .help_window import HelpOverlay
 from .window import ToneSwiperWindow
 
 logger = logging.getLogger('toneswiper')
@@ -31,10 +32,10 @@ def main():
 
     app = QApplication(sys.argv)
     app.setStyle('fusion')
-    app.setDesktopFileName(ui_helpers.DESKTOP_FILE_NAME)  # lets Linux desktops find the icon
+    app.setDesktopFileName(desktop.DESKTOP_FILE_NAME)  # lets Linux desktops find the icon
     if sys.platform.startswith('linux'):
-        ui_helpers.install_desktop_entry()
-    icon = ui_helpers.load_icon()
+        desktop.install_desktop_entry()
+    icon = desktop.load_icon()
 
     qInstallMessageHandler(ui_helpers.custom_message_handler)
 
@@ -48,7 +49,7 @@ def main():
     tab_interceptor = ui_helpers.TabInterceptor(lambda backward: (window.currently_pressed_keys_tracker.reset() or window.transcription_panel.tab_to_bubble(backward)))
     app.installEventFilter(tab_interceptor)
 
-    help_box = ui_helpers.HelpOverlay(window)
+    help_box = HelpOverlay(window)
     QShortcut(QKeySequence("F1"), window, activated=help_box.display_panel)
     screen_geom = QApplication.primaryScreen().availableGeometry()
     help_box.move(screen_geom.right() - help_box.width(), screen_geom.top())

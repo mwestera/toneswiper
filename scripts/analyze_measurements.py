@@ -1,3 +1,12 @@
+"""
+Analysis of measurement logs (toneswiper --measure), as used for the LREC paper: specific to that study (e.g., tier
+names '<transcriber>-<transcribed>', roles 'giver'/'follower', annotators 'mw'/'ar').
+
+    python scripts/analyze_measurements.py measurements/*.log
+
+Reads both log formats: the current one (see toneswiper/events.py) is first translated into the old one
+(see measurement_logs.py), so that the analysis itself is unchanged.
+"""
 import pandas
 import argparse
 import json

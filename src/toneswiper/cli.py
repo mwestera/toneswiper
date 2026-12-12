@@ -9,6 +9,8 @@ import logging
 
 import soundfile
 
+from . import scheme
+
 logger = logging.getLogger('toneswiper')
 
 
@@ -60,6 +62,9 @@ def parse_args() -> argparse.Namespace:
     group.add_argument('-j', '--json', type=str, metavar='<JSON file>',
                        help='Save annotations to the specified JSON file; if file '
                             'already exists, will also load from and overwrite it.')
+    argparser.add_argument('-s', '--scheme', type=str, metavar='<Python file>', default=None,
+                           help='Annotation scheme to use instead of ToDI: a Python file defining the same names as '
+                                'todi.py in the toneswiper package (e.g., a modified copy of it).')
     argparser.add_argument('-v', '--verbose', action='store_true',
                            help='To display a rather unsystematic assortment of logging messages for debugging.')
     argparser.add_argument('-m', '--measure', type=str, nargs='?', const='measurements', metavar='folder', default=None,
@@ -80,6 +85,11 @@ def parse_args() -> argparse.Namespace:
             argparser.print_usage(sys.stderr)
             logger.error(f'error: cannot read {file} as audio ({e}); supported formats include .wav, .flac, .mp3, .ogg.')
             exit(1)
+    if args.scheme:
+        try:
+            scheme.load(args.scheme)
+        except Exception as e:  # incl. errors in the scheme's code
+            argparser.error(f'invalid scheme: {e}')
     stems = [os.path.splitext(file)[0] for file in args.file]
     if args.textgrid and len(set(stems)) < len(stems):
         logger.error('error: with --textgrid, audio files must have distinct names (e.g., not both a.wav and a.mp3), '

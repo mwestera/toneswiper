@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Mouse gestures on the spectrogram for annotating (see the help, F1, or `gestures.py`).
+- Color coding of gesture traces and bubbles (colorblind-friendly): yellow for accents, magenta for %H/%L, blue for H%/L%/%.
+- Fix: ⬆⬇⬆➡ gives H*L H% (was H*LH H%, while H*LH is only pre-nuclear).
+- Hotkey annotations are placed at the first key press (e.g., H*L at the ⬆), and a right boundary at the last tone key (e.g., L% of H*L L% at the ⬇); previously everything at the last key press.
+- Fix: bubbles at the very start or end of a file are no longer cut off.
+- Tab to a bubble that's out of view seeks to it.
+- A double-click's dot/trace is drawn where its first click was (also while the audio scrolls).
+- `--scheme <file>`: use another annotation scheme than ToDI (a Python file like `todi.py`).
+- Code: gesture input in its own module; `ui_helpers` split up; `spectogram` renamed `spectrogram`; more tests; CI workflow.
+
 ## 0.4.0 (2026-12-12)
 
 - Fix: saving to TextGrids no longer damages TextGrids of files that weren't opened in the session.

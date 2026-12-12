@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import QGraphicsScene, QGraphicsTextItem
 from PyQt6.QtGui import QContextMenuEvent, QFont, QKeyEvent, QTextCursor, QBrush, QPen, QPolygonF
 import itertools
 
-from . import events, todi, ui_helpers
+from . import events, scheme, colors
 
 BASELINE_Y = 200
 ROW_HEIGHT = 50
@@ -12,7 +12,7 @@ ARROW_HEIGHT = 3
 
 _bubble_ids = itertools.count()
 
-BACKGROUND_COLORS = ui_helpers.BUBBLE_COLORS  # by todi.category of the label
+BACKGROUND_COLORS = colors.BUBBLE_COLORS  # by the scheme's category of the label
 
 
 class TextBubble(QGraphicsTextItem):
@@ -87,7 +87,7 @@ class TextBubble(QGraphicsTextItem):
         Adds rounded rectangle with little pointer in the top center.
         """
         rect = self.boundingRect().adjusted(self.margin / 2, ARROW_HEIGHT + self.margin / 2, -self.margin / 2, -self.margin / 2)
-        painter.setBrush(QBrush(BACKGROUND_COLORS[todi.category(self.toPlainText())]))
+        painter.setBrush(QBrush(BACKGROUND_COLORS[scheme.current.category(self.toPlainText())]))
         painter.setPen(QPen(Qt.GlobalColor.transparent))
         painter.drawRoundedRect(rect, 6, 6)
 

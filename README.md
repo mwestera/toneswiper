@@ -52,6 +52,8 @@ toneswiper *.wav --textgrid todi2
 
 If you forgot `--json` or `--textgrid`, you can still choose where to save via the ⚙ button (top right), which can also reset playback speed, delay and seek step (these are remembered between sessions).
 
+To use another annotation scheme than ToDI (e.g., for another ToBI-like system), copy `src/toneswiper/todi.py`, adapt it, and pass it with `--scheme my_scheme.py`.
+
 To convert annotations in JSON to TextGrid files afterwards:
 
 ```bash
