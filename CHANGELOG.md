@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-12)
 
-- Mouse gestures on the spectrogram for annotating (see the help, F1, or `gestures.py`): clicks and vertical drags for accents, horizontal drags for boundaries (rightward for right boundaries, leftward for left ones); left mouse button only, which also suits trackpads.
+- Mouse gestures on the spectrogram for annotating (see the help, F1, or `gui/gestures.py`): clicks and vertical drags for accents, horizontal drags for boundaries (rightward for right boundaries, leftward for left ones); left mouse button only, which also suits trackpads.
 - Color coding of gesture traces and bubbles (colorblind-friendly): yellow for accents, magenta for %H/%L, blue for H%/L%/%.
 - Fix: ⬆⬇⬆➡ gives H*L H% (was H*LH H%, while H*LH is only pre-nuclear).
 - Hotkey annotations are placed at the first key press (e.g., H*L at the ⬆), and a right boundary at the last tone key (e.g., L% of H*L L% at the ⬇); previously everything at the last key press.
