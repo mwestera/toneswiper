@@ -24,8 +24,8 @@ def make_window(qtbot, fake_audio_stream, monkeypatch, make_audio, tmp_path):
     monkeypatch.setattr(spectrogram.SpectrogramImages, 'prefetch', lambda *args: None)  # no background processes
     monkeypatch.setattr(window, 'QSettings', lambda *args: QSettings(settings_path, QSettings.Format.IniFormat))
 
-    def make(**kwargs):
-        files = [make_audio('a.wav', seconds=2), make_audio('b.wav', seconds=1)]
+    def make(seconds=(2, 1), **kwargs):
+        files = [make_audio('a.wav', seconds=seconds[0]), make_audio('b.wav', seconds=seconds[1])]
         w = window.ToneSwiperWindow(files, **kwargs)
         qtbot.addWidget(w)
         w.audioplayer.pause()
@@ -283,15 +283,21 @@ def test_bubbles_at_the_edges_are_within_the_scene(make_window, qtbot):
 
 
 def test_tab_seeks_to_bubble_out_of_view(make_window, qtbot):
-    w = make_window()
-    w.resize(300, 400)
+    w = make_window(seconds=(30, 1))  # long enough not to fit in view
     w.show()
+    qtbot.waitExposed(w)
     panel = w.transcription_panel
-    panel.add_transcription([('H*', 0.9)], 'H*', ['H'])  # near the end of a 2 s file
+    panel.add_transcription([('H*', 0.9)], 'H*', ['H'])  # at 27 s
     w.audioplayer.seek_home()
     qtbot.wait(50)  # the view follows the playback position
     panel.tab_to_bubble()
-    assert w.audioplayer.position_ms() == pytest.approx(1800, abs=20)
+    assert w.audioplayer.position_ms() == pytest.approx(27000, abs=20)
+    qtbot.wait(50)
+    seeks = []
+    original_seek = w.audioplayer.seek_position_absolute
+    w.audioplayer.seek_position_absolute = lambda frame: seeks.append(frame) or original_seek(frame)
+    panel.tab_to_bubble()  # the same (only) bubble, now in view: no seeking
+    assert seeks == []
 
 
 def test_double_click_dot_at_first_click(mouse_window):
